@@ -16,3 +16,8 @@ def test_inf26_the_image_does_not_run_as_root():
 def test_inf21_the_image_has_a_health_check_on_the_open_route():
     assert "HEALTHCHECK" in DOCKERFILE
     assert "/health" in DOCKERFILE
+
+
+def test_inf26_the_users_owns_app_for_the_log_file():
+    # WORKDIR makes /app owned by root; the service's log file is created there (loguru).
+    assert "chown app:app /app" in DOCKERFILE

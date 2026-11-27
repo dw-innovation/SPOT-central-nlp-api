@@ -10,7 +10,7 @@ RUN pip install --no-cache-dir --upgrade pip
 WORKDIR /app
 
 # Not root (INF26): a fixed user; /app is its own, because the service writes its log file there.
-RUN useradd --system --uid 10001 --create-home --shell /usr/sbin/nologin app
+RUN useradd --system --uid 10001 --create-home --shell /usr/sbin/nologin app && chown app:app /app
 
 COPY --chown=app:app app /app
 COPY --chown=app:app data /app/data
