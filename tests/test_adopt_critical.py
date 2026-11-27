@@ -181,3 +181,31 @@ def test_no_placeholder_is_left_in_any_filter():
             {"name": "name"}, {"name": "height"}, {"name": "cuisine", "value": "greek"}]}]})["imr"]
     text = str(imr)
     assert "***example***" not in text and "***numeric***" not in text
+
+
+# NLP4: a bundle's fixed value was overwritten by the model's value.
+
+def test_a_single_fixed_tag_keeps_its_value():
+    props = leaves(filters({"id": 0, "name": "cafe", "type": "nwr",
+                            "properties": [{"name": "wi-fi zone", "operator": "=", "value": True}]}))
+    assert props == [{"key": "internet_access", "operator": "=", "value": "wlan"}]
+
+
+def test_a_single_placeholder_takes_the_value_and_operator():
+    props = leaves(filters({"id": 0, "name": "building", "type": "nwr",
+                            "properties": [{"name": "height", "operator": ">", "value": "20 m"}]}))
+    assert props == [{"key": "height", "operator": ">", "value": "20 m"}]
+
+
+def test_an_any_placeholder_in_any_case_takes_the_value():
+    props = leaves(filters({"id": 0, "name": "building", "type": "nwr",
+                            "properties": [{"name": "roof shape", "operator": "=", "value": "flat"}]}))
+    assert props == [{"key": "roof:shape", "operator": "=", "value": "flat"}]
+
+
+def test_fixed_tags_next_to_a_placeholder_stay_fixed():
+    props = leaves(filters({"id": 0, "name": "cafe", "type": "nwr",
+                            "properties": [{"name": "drinking water", "operator": "=", "value": "no"}]}))
+    assert props == [{"or": [{"key": "amenity", "operator": "=", "value": "drinking_water"},
+                             {"key": "drinking_water", "operator": "=", "value": "no"}]}]
+

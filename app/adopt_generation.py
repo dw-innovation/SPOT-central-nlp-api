@@ -117,6 +117,24 @@ def has_value(prop):
     return value is not None and str(value).strip() != ""
 
 
+def is_placeholder(item):
+    """Whether a tag filter of a bundle waits for a value: ***example***, ***numeric*** or
+    ***any*** (in any case); a fixed value such as internet_access=wlan does not."""
+    return (
+        isinstance(item, dict)
+        and "key" in item
+        and str(item.get("value", "")).lower() in VALUE_PLACEHOLDERS + (ANY_VALUE,)
+    )
+
+
+def filled(item, operator, value):
+    """A copy of a placeholder filter with the model's value (and operator, when it gave one)."""
+    new_item = {**item, "value": value}
+    if operator:
+        new_item["operator"] = operator
+    return new_item
+
+
 def without_placeholder(item):
     """A tag filter whose placeholder value is replaced by ***any*** (the tag is present)."""
     if isinstance(item, dict) and str(item.get("value", "")).lower() in VALUE_PLACEHOLDERS:
@@ -211,16 +229,11 @@ async def build_filters(node):
                 new_ent_value = str(node_flt["value"])
                 if len(ent_property_imr) == 1:
                     ent_property_imr = ent_property_imr[0]
-                    if new_ent_operator:
-                        ent_property_imr["operator"] = new_ent_operator
-                    ent_property_imr["value"] = new_ent_value
-                elif any(
-                    _ent_prop["value"] in ["***example***"]
-                    for _ent_prop in ent_property_imr
-                ) or any(
-                    _ent_prop["value"] in ["***numeric***"]
-                    for _ent_prop in ent_property_imr
-                ):
+                    # Only a placeholder takes the model's value: a bundle's fixed tag
+                    # ("wi-fi zone" = internet_access=wlan) stays as it is (NLP4).
+                    if is_placeholder(ent_property_imr):
+                        ent_property_imr = filled(ent_property_imr, new_ent_operator, new_ent_value)
+                elif any(is_placeholder(_ent_prop) for _ent_prop in ent_property_imr):
                     new_ent_property_imr = []
 
                     if (
@@ -230,19 +243,17 @@ async def build_filters(node):
                         color_values = (await fetch_color_bundles(new_ent_value))[
                             "color_values"
                         ]
-                        for color_value in color_values:
-                            for item in ent_property_imr:
-                                new_item = item.copy()
-                                if new_ent_operator:
-                                    new_item["operator"] = new_ent_operator
-                                new_item["value"] = color_value
-                                new_ent_property_imr.append(new_item)
                     else:
+                        color_values = [new_ent_value]
+                    for number, color_value in enumerate(color_values):
                         for item in ent_property_imr:
-                            if new_ent_operator:
-                                item["operator"] = new_ent_operator
-                            item["value"] = new_ent_value
-                            new_ent_property_imr.append(item)
+                            if is_placeholder(item):
+                                new_ent_property_imr.append(
+                                    filled(item, new_ent_operator, color_value)
+                                )
+                            elif number == 0:
+                                # a fixed tag of the bundle, kept once as it is (NLP4)
+                                new_ent_property_imr.append(item)
 
                     new_ent_property_imr = {"or": new_ent_property_imr}
                     ent_property_imr = new_ent_property_imr
