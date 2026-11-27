@@ -93,7 +93,14 @@ Every relation's distance and every cluster's `maxDistance` leave the NLP as `<n
 "2 kilometres" → `2 km`, a bare number → metres. The rules are those of the query API's
 distance parser (`parse_length` in its `lib/utils.py`); the user's unit is kept. What is no
 distance ("5 minutes", "about 200 m") is left as written, and the query API refuses it with
-the reason.
+the reason. The number keeps as many decimals as its length needs to the micrometre
+("1,2345678 km" → `1.2345678 km`).
+
+The rules are checked against the query API's test vectors: `tests/data/length_vectors.v1.json`
+is a byte-identical copy of the query API's `app/tests/data/length_vectors.v1.json`, and
+`tests/test_length_vectors.py` compares the two (with the query API checked out next to this
+repository, or `LENGTH_VECTORS_SOURCE` set) and runs every vector against `app/distances.py`.
+A change to the rules: copy the query API's file here and make the tests pass.
 
 ## ✅ The IMR check
 
