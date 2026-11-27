@@ -357,3 +357,19 @@ def test_the_endpoint_sends_the_warnings_on(monkeypatch, tmp_path):
     assert answer.json()["warnings"] == adopted["warnings"]
     assert answer.json()["imr"]["edges"] == adopted["imr"]["edges"]
     assert logged[-1]["warnings"] == adopted["warnings"]
+
+
+# M3 review, edge cases (session 18c)
+
+@pytest.mark.parametrize("given,expected", [
+    ("at least 3", 3), ("At least three", 3), ("min. 4", 4), (">= 5", 5), ("3+", 3), ("3 or more", 3),
+    ("more than 3", 4), ("> 2", 3),
+])
+def test_a_count_in_words_is_read(given, expected):
+    node = run(cluster_answer(minPoints=given, maxDistance="50 m"))["imr"]["nodes"][0]
+    assert node["minPoints"] == expected and isinstance(node["minPoints"], int)
+
+
+@pytest.mark.parametrize("given", ["between 3 and 5", "3-5", "at least many"])
+def test_a_count_that_is_no_single_number_is_still_left_for_the_final_check(given):
+    assert run(cluster_answer(minPoints=given, maxDistance="50 m"))["imr"]["nodes"][0]["minPoints"] == given

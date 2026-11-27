@@ -447,10 +447,19 @@ def first_of(node, *keys):
     return None
 
 
+# "at least 3", "min. 3", ">= 3", "3+", "3 or more" are 3; "more than 3", "> 3" are 4.
+_AT_LEAST = re.compile(r"^(?:at\s+least|min(?:imum)?\.?|>=|≥|no\s+fewer\s+than|not\s+less\s+than)\s*(.+)$"
+                       r"|^(.+?)\s*(?:\+|or\s+more|and\s+more|or\s+above)$")
+_MORE_THAN = re.compile(r"^(?:more\s+than|over|>)\s*(.+)$")
+
+
 def as_min_points(value):
     """minPoints as the whole number the IMR schema asks for: 3, 3.0, "3" and "three" are 3.
 
-    Anything else is returned unchanged, so the final IMR check names it.
+    A count the model wrote in words is read too: "at least 3", "3+" and "3 or more" are 3,
+    "more than 3" is 4 (minPoints is the least number of objects; "at least 3" reached the
+    final check unchanged and failed the request with a 422). Anything else is returned
+    unchanged, so the final IMR check names it.
     """
     if isinstance(value, bool):
         return value
@@ -465,7 +474,14 @@ def as_min_points(value):
         try:
             number = float(text)
         except ValueError:
-            return NUMBER_WORDS.get(text, value)
+            if text in NUMBER_WORDS:
+                return NUMBER_WORDS[text]
+            least, more = _AT_LEAST.match(text), _MORE_THAN.match(text)
+            if least or more:
+                count = as_min_points((least.group(1) or least.group(2)) if least else more.group(1))
+                if isinstance(count, int) and not isinstance(count, bool):
+                    return count if least else count + 1
+            return value
         return int(number) if number.is_integer() else value
     return value
 
