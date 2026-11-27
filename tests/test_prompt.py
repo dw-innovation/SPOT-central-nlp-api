@@ -113,3 +113,25 @@ def test_numbers_use_equals_and_the_four_operators():
                     continue
                 if numeric.match(str(prop.get("value", ""))):
                     assert prop.get("operator") in ("=", ">", "<"), (number, prop)
+
+
+# NLP17: rules for vague counts, "or", negation, other languages and what cannot be searched.
+
+def test_vague_counts_have_a_number():
+    assert '"a few" / "several" = 3' in PROMPT
+    assert '"a couple of" / "a pair of" = 2' in PROMPT
+
+
+def test_rules_for_or_negation_and_other_scripts():
+    assert 'Alternatives with "or"' in PROMPT
+    assert "NEVER turn it into a positive filter" in PROMPT
+    assert "not more than 100 m" in PROMPT  # a limit is not a negation
+    assert "Never translate or transliterate a name" in PROMPT
+
+
+def test_a_request_map_data_cannot_answer_has_no_entities():
+    assert "WHAT CANNOT BE SEARCHED" in PROMPT
+    refusals = [(n, s, o) for n, s, o in examples() if o["entities"] == []]
+    assert refusals, "an example of a request that cannot be searched"
+    for number, sentence, output in refusals:
+        assert "minute walk" in sentence and not output.get("relations")
