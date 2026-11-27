@@ -59,14 +59,8 @@ Below are the most relevant environment variables used in this module. For full 
 
 | Variable | Description |
 |----------|-------------|
-| `T5_ENDPOINT` | Endpoint for T5-based parser (legacy). |
-| `CHATGPT_ENDPOINT` | Endpoint for GPT model (optional fallback). |
-| `HF_LLAMA_ENDPOINT_PROD` | HuggingFace endpoint for production inference. |
-| `HF_LLAMA_ENDPOINT_DEV` | HuggingFace endpoint for development inference. |
-| `HF_ACCESS_TOKEN` | **Secret**: Token for HuggingFace API access. |
 | `PROMPT_FILE` | Path to prompt template file. |
 | `LLMHUB_NO_CACHE` | `1` asks the LLM hub (a LiteLLM proxy) for a fresh answer instead of a cached one; for test runs, off by default. |
-| `PROMPT_FILE_DEV` | Development version of prompt template. |
 | `SEARCH_ENDPOINT` | URL for semantic search API. |
 | `COLOR_BUNDLE_SEARCH` | API endpoint for color-matching queries. |
 

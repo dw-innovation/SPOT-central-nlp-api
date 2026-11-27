@@ -10,13 +10,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from health import run_health_checks
 from imr_check import SCHEMA as IMR_SCHEMA, imr_problem
-from llama_inference import LlamaInference
 from llmhub_inference import LLMHubInference
 from loguru import logger
 from pydantic import BaseModel
 from pymongo import MongoClient
-from sagemaker_inference import SageMakerInference
-from t5_inference import T5Inference
 
 load_dotenv()
 
@@ -84,7 +81,7 @@ class RequestBody(BaseModel):
 
     Attributes:
         sentence (str): Sentence to be processed by the model.
-        model (str): Model key to use (e.g., 'llama', 't5').
+        model (str): Model key to use ('llmhub', the LLM hub).
         username (str): Username of the requester.
         environment (str): Execution environment (e.g., dev, prod).
     """
@@ -134,10 +131,9 @@ async def http_exception_handler(request: Request, exc: HTTPException):
     )
 
 
+# The T5, Llama and SageMaker paths were removed (NLP25): production has used the LLM hub since
+# August 2026, the last T5 request was logged in September 2024.
 MODEL_INFERENCES = {
-    "llama": LlamaInference(),
-    "t5": T5Inference(),
-    # "sagemaker": SageMakerInference(),
     "llmhub": LLMHubInference(),
 }
 
@@ -194,7 +190,7 @@ async def imr_invalid_response(sentence, model, username, raw_output, imr, probl
 async def transform_sentence_to_imr(body: RequestBody):
     """
     Transforms an input sentence into an intermediate representation (IMR)
-    using the specified model ('llama' or 't5').
+    using the specified model ('llmhub').
 
     Retries up to MAX_ENDPOINT_RETRIES times until a 200 response is received,
     using exponential backoff between attempts.
@@ -215,6 +211,11 @@ async def transform_sentence_to_imr(body: RequestBody):
     """
     # As the user wrote it: lowercasing lost the case of names and broke the Turkish İ (NLP14).
     sentence = body.sentence
+    if body.model not in MODEL_INFERENCES:
+        # A model this service does not have: no use retrying (it raised a KeyError, retried).
+        return JSONResponse(status_code=status.HTTP_400_BAD_REQUEST, content={
+            "status": "error", "errorType": "unknownModel",
+            "message": f"unknownModel: '{body.model}' is not one of {sorted(MODEL_INFERENCES)}"})
     environment = body.environment
     model = body.model
     username = body.username
