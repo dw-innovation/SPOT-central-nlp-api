@@ -52,3 +52,48 @@ def test_material_rule_matches_its_example():
     # unless it's a building".
     assert "cement transit shelter\" → name: \"transit shelter\", property: building material" in PROMPT
     assert "unless it's a building" not in PROMPT
+
+
+# NLP18: the "standard keys" the prompt lists are descriptors the tag index knows. 31 of the 67
+# were not, so a property under such a key matched whatever the tag search found nearest.
+
+REMOVED_KEYS = {"width", "capacity", "seats", "drive-through", "takeaway", "delivery", "covered", "lit",
+                "heated", "air conditioning", "wheelchair accessible", "tactile paving", "organic",
+                "gluten-free", "speed limit", "one-way", "paved", "unpaved", "lockable", "surveillance",
+                "gated", "in a cutting", "through a cutting", "fee", "free", "24 hours", "seasonal",
+                "smoking", "non-smoking", "dog-friendly", "family-friendly"}
+
+
+def standard_keys():
+    block = PROMPT[PROMPT.index("      Identity:"):PROMPT.index("If none of the standard keys")]
+    return re.findall(r'"([^"]+)"', block)
+
+
+def test_no_key_the_tag_index_lacks():
+    keys = standard_keys()
+    assert len(keys) >= 30
+    assert not REMOVED_KEYS & set(keys)
+
+
+def tag_index_descriptors():
+    """Descriptors of the tag index file named by TAG_INDEX_FILE (JSONL with `key` and
+    `descriptors`, as the tag search indexes it), else None."""
+    import json
+    import os
+    path = os.environ.get("TAG_INDEX_FILE")
+    if not path or not Path(path).exists():
+        return None
+    names = set()
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            row = json.loads(line)
+            names.add(str(row.get("key", "")).strip().lower())
+            names.update(str(d).strip().lower() for d in row.get("descriptors") or [])
+    return names
+
+
+def test_every_key_is_in_the_tag_index():
+    names = tag_index_descriptors()
+    if names is None:
+        pytest.skip("TAG_INDEX_FILE not set")
+    assert [key for key in standard_keys() if key.lower() not in names] == []

@@ -42,14 +42,12 @@ Each entity has:
       Identity: "brand", "brand name", "name", "street name", "house number", "building number"
       Materials: "building material", "surface material", "fabrication material", "roof material"
       Appearance: "color", "roof color"
-      Dimensions: "height", "length", "width", "floors", "levels", "lanes", "lanes in each direction", "capacity", "seats"
-      Amenities: "outdoor seating", "outside seating area", "wi-fi zone", "wi-fi hotspot", "drive-through", "takeaway", "delivery", "parking", "bike parking", "covered", "lit", "heated", "air conditioning"
-      Accessibility: "wheelchair accessible", "accessible parking space", "elevator", "tactile paving"
+      Dimensions: "height", "length", "floors", "levels", "lanes", "lanes in each direction"
+      Amenities: "outdoor seating", "outside seating area", "wi-fi zone", "wi-fi hotspot", "parking", "bike parking"
+      Accessibility: "accessible parking space", "elevator"
       Religion: "religion", "denomination"
-      Food/Drink: "cuisine", "al fresco", "vegetarian-only", "vegan", "halal", "kosher", "organic", "gluten-free"
-      Road: "toll road", "carpool lane", "speed limit", "one-way", "paved", "unpaved"
-      Security: "lockable", "surveillance", "gated"
-      Other: "in a cutting", "through a cutting", "fee", "free", "24 hours", "seasonal", "smoking", "non-smoking", "dog-friendly", "family-friendly"
+      Food/Drink: "cuisine", "al fresco", "vegetarian-only", "vegan", "halal", "kosher"
+      Road: "toll road", "carpool lane"
       If none of the standard keys fit, create a short, descriptive lowercase key that captures the property (e.g. "power source", "water depth", "boat type"). Do NOT discard a property just because it is not in the list above.
       Use "color" for entity/wall colors, "roof color" for roof colors. Use "building material" for buildings and structures (e.g. a shelter), "surface material" or "fabrication material" for other things something is made of. Always use "~" operator (never "=") for "brand", "brand name", "name", and "house number". For "height" and other numeric dimensions, use "~" for exact values, or ">", "<" for comparisons (e.g. "taller than 3m" → operator ">"). For concrete categorical values (materials, colors, religions, denominations, cuisine), always use "=" operator (never "~").
     - operator: (optional) "=" for exact match, "~" for partial/fuzzy match, ">" for greater than, "<" for less than. Omit for boolean properties.
