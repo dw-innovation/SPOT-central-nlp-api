@@ -9,7 +9,7 @@ APP = Path(__file__).resolve().parents[1] / "app"
 
 def test_the_debug_log_has_a_retention():
     text = (APP / "llmhub_inference.py").read_text()
-    assert 'os.getenv("LOG_RETENTION", "14 days")' in text and 'rotation="500 MB"' not in text
+    assert 'or "14 days"' in text and 'rotation="500 MB"' not in text
 
 
 class FakeCollection:
@@ -42,5 +42,32 @@ def test_records_expire_only_when_set(monkeypatch, tmp_path):
     assert main.ensure_record_ttl(collection, "30") is True
     assert collection.indexes == [("createdAt", {"expireAfterSeconds": 30 * 86400, "name": "createdAt_ttl"})]
     assert main.ensure_record_ttl(FakeCollection(fail=True), "30") is False  # never raises
+    for name in ("main", "llmhub_inference", "imr_check"):
+        sys.modules.pop(name, None)
+
+
+def test_empty_log_settings_keep_the_defaults(monkeypatch, tmp_path):
+    monkeypatch.setenv("LOG_ROTATION", "")
+    monkeypatch.setenv("LOG_RETENTION", "")
+    monkeypatch.setenv("LOG_FILE", str(tmp_path / "debug.log"))
+    monkeypatch.syspath_prepend(str(APP))
+    prompt = tmp_path / "prompt.txt"
+    prompt.write_text("invented prompt")
+    monkeypatch.setenv("PROMPT_FILE", str(prompt))
+    for name, value in {"LLMHUB_MODEL": "m", "LLMHUB_ENDPOINT": "http://127.0.0.1:9/v1", "LLMHUB_KEY": "k"}.items():
+        monkeypatch.setenv(name, value)
+    sys.modules.pop("llmhub_inference", None)
+    module = importlib.import_module("llmhub_inference")  # loguru raised on '' at import
+    assert (module.LOG_ROTATION, module.LOG_RETENTION) == ("1 day", "14 days")
+    from loguru import logger
+    logger.remove()
+    sys.modules.pop("llmhub_inference", None)
+
+
+def test_records_never_expire_at_once(monkeypatch, tmp_path):
+    main = load_main(monkeypatch, tmp_path)
+    for days in ("0", "-3"):
+        collection = FakeCollection()
+        assert main.ensure_record_ttl(collection, days) is False and collection.indexes == []
     for name in ("main", "llmhub_inference", "imr_check"):
         sys.modules.pop(name, None)

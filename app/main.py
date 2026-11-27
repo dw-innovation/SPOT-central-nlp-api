@@ -32,12 +32,15 @@ RECORD_TTL_DAYS = os.getenv("NLP_RECORD_TTL_DAYS", "").strip()
 
 
 def ensure_record_ttl(target, days: str) -> bool:
-    """Create (or keep) the TTL index on createdAt when days is set; never raises."""
+    """Create (or keep) the TTL index on createdAt when days is set; never raises. Zero or fewer
+    days would make MongoDB delete every record about a minute after it is written: refused."""
     if not days:
         return False
     try:
-        target.create_index("createdAt", expireAfterSeconds=int(float(days) * 86400),
-                            name="createdAt_ttl")
+        seconds = int(float(days) * 86400)
+        if seconds <= 0:
+            raise ValueError("NLP_RECORD_TTL_DAYS must be more than 0; unset it to keep records")
+        target.create_index("createdAt", expireAfterSeconds=seconds, name="createdAt_ttl")
         return True
     except Exception as exc:  # noqa: BLE001 - logging must not stop the service
         logger.error(f"Could not set the record expiry ({days} days): {exc}")

@@ -13,11 +13,13 @@ from yaml_parser import validate_and_fix_yaml
 
 # The debug log holds every model answer. It is cut every day and kept for LOG_RETENTION
 # (default 14 days); it was kept without a limit in files of 500 MB (NLP24). LOG_FILE empty
-# switches the file off.
+# switches the file off; LOG_ROTATION or LOG_RETENTION empty keeps the default (loguru cannot
+# read an empty value, and the service would not start).
 LOG_FILE = os.getenv("LOG_FILE", f"{__name__}.log")
+LOG_ROTATION = os.getenv("LOG_ROTATION", "").strip() or "1 day"
+LOG_RETENTION = os.getenv("LOG_RETENTION", "").strip() or "14 days"
 if LOG_FILE:
-    logger.add(LOG_FILE, rotation=os.getenv("LOG_ROTATION", "1 day"),
-               retention=os.getenv("LOG_RETENTION", "14 days"))
+    logger.add(LOG_FILE, rotation=LOG_ROTATION, retention=LOG_RETENTION)
 
 load_dotenv()
 
