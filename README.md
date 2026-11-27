@@ -105,7 +105,8 @@ says whose fault it is (all of them used to be a 400):
 | 503 | `tagSearchUnavailable` | after the retries: the tag search did not answer |
 | 500 | `conversionFailed` | after the retries: anything else (a bug of this service) |
 
-The message starts with the `errorType`. Every failure is logged to MongoDB with `status: error`.
+The message starts with the `errorType`. Every failure except `unknownModel` (answered before any
+model call) is logged to MongoDB with `status: error`.
 
 An object the tag search finds no OSM tags for is left out of the search together with its
 relations, so the rest still runs. The answer then has `warnings`, one per object left out:
