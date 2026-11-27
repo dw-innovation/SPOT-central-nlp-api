@@ -1,6 +1,6 @@
 import asyncio
 import os
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
 import httpx
@@ -178,6 +178,19 @@ async def log_to_mongodb(document: dict) -> None:
         logger.error(f"Failed to log inference result to MongoDB: {e}")
 
 
+def record_fields(model: str) -> dict:
+    """What every log record carries besides its result (NLP11, NLP27): the time as a real UTC
+    date (`createdAt`; `timestamp` stays the local text the analytics export reads), the model
+    the hub ran (`modelId`; `modelVersion` is only the path, "llmhub") and the sha256 of the
+    system prompt (`promptSha256`), so a record says which prompt answered."""
+    inference = MODEL_INFERENCES.get(model)
+    return {
+        "createdAt": datetime.now(timezone.utc),
+        "modelId": getattr(inference, "model_id", None),
+        "promptSha256": getattr(inference, "prompt_sha256", None),
+    }
+
+
 async def imr_invalid_response(sentence, model, username, raw_output, imr, problem):
     """A 422 for a final IMR that does not fit the IMR schema; logged with the model output."""
     message = f"imrInvalid: the model's search does not fit {IMR_SCHEMA['$id']}: {problem}"
@@ -190,8 +203,10 @@ async def imr_invalid_response(sentence, model, username, raw_output, imr, probl
             "rawOutput": raw_output,
             "modelVersion": model,
             "status": "error",
+            "errorType": "imrInvalid",
             "error": message,
             "username": username,
+            **record_fields(model),
         }
     )
     return JSONResponse(
@@ -243,9 +258,11 @@ async def transform_sentence_to_imr(body: RequestBody):
 
     last_error: Exception | None = None
     last_stage = "model"
+    last_raw_output = None
 
     for attempt in range(1, MAX_RETRIES + 1):
         stage = "model"
+        raw_output = None
         try:
             response = await MODEL_INFERENCES[model].generate(sentence, environment)
 
@@ -277,7 +294,7 @@ async def transform_sentence_to_imr(body: RequestBody):
                     "status": "success",
                     "username": username,
                 }
-                await log_to_mongodb(model_result)
+                await log_to_mongodb({**model_result, **record_fields(model), "attempts": attempt})
                 return model_result
 
             raise Exception(
@@ -287,6 +304,7 @@ async def transform_sentence_to_imr(body: RequestBody):
         except Exception as e:
             last_error = e
             last_stage = stage
+            last_raw_output = raw_output if raw_output is not None else last_raw_output
             wait = 2 ** (attempt - 1)  # 1s, 2s, 4s, 8s, 16s
             logger.warning(
                 f"Endpoint attempt {attempt}/{MAX_RETRIES} failed: {e}. Retrying in {wait}s..."
@@ -306,6 +324,10 @@ async def transform_sentence_to_imr(body: RequestBody):
             "errorType": error_type,
             "error": message,
             "username": username,
+            # the last answer the model gave, so a failure can be read again (NLP11)
+            "rawOutput": last_raw_output,
+            "attempts": MAX_RETRIES,
+            **record_fields(model),
         }
     )
     return JSONResponse(status_code=code, content={"status": "error", "errorType": error_type,

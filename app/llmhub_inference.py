@@ -1,3 +1,4 @@
+import hashlib
 import os
 from dataclasses import dataclass
 
@@ -39,6 +40,7 @@ PROMPT_FILE = os.environ.get("PROMPT_FILE", "prompt.txt")
 
 with open(PROMPT_FILE, "r") as f:
     SYSTEM_PROMPT = f.read()
+PROMPT_SHA256 = hashlib.sha256(SYSTEM_PROMPT.encode("utf-8")).hexdigest()
 
 
 @dataclass
@@ -77,6 +79,9 @@ class LLMHubInference:
       - extraction of the structured model output
       - adaptation into the final IMR graph shape
     """
+
+    model_id = os.getenv("LLMHUB_MODEL")
+    prompt_sha256 = PROMPT_SHA256
 
     async def generate(self, sentence: str, environment: str) -> LLMHubResponse:
         """

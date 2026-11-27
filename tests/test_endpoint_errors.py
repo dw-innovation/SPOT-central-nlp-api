@@ -134,3 +134,29 @@ def test_http_exceptions_keep_their_status(service):
 
     response = TestClient(main.app).get("/invented-forbidden")
     assert response.status_code == 403 and response.json() == {"message": "invented", "status": "error"}
+
+
+# NLP11 + NLP27: failure records lacked the model output, the prompt, the real model and a date.
+
+def test_a_failure_record_can_be_read_again(service):
+    call, *_ = service
+    import hashlib
+    from datetime import datetime, timezone
+    response, sent, logged = call(answer="I cannot help with that.")
+    record = logged[-1]
+    assert record["status"] == "error" and record["errorType"] == "modelOutputInvalid"
+    assert record["rawOutput"] == "I cannot help with that."
+    assert record["modelId"] == "invented-model" and record["modelVersion"] == "llmhub"
+    assert record["promptSha256"] == hashlib.sha256(b"invented prompt").hexdigest()
+    assert isinstance(record["createdAt"], datetime) and record["createdAt"].tzinfo == timezone.utc
+    assert record["attempts"] == 2
+    assert isinstance(record["timestamp"], str)  # the analytics export reads the text
+
+
+def test_a_success_record_says_which_model_and_prompt(service):
+    call, *_ = service
+    response, sent, logged = call()
+    record = logged[-1]
+    assert record["status"] == "success" and record["modelId"] == "invented-model"
+    assert len(record["promptSha256"]) == 64 and record["createdAt"].tzinfo is not None
+    assert "createdAt" not in response.json()  # the answer itself is unchanged
