@@ -150,3 +150,15 @@ def test_a_comment_after_an_operator_or_name_is_left_out():
 def test_a_quote_inside_a_quoted_value_reads(written, read):
     text = ANSWER.replace("name: cafe", f"name: {written}")
     assert parse_model_output(text)["entities"][0]["name"] == read
+
+
+def test_an_unquoted_tilde_elsewhere_is_null():
+    text = ANSWER.replace("value: 24:7", "value: ~").replace("minPoints: 3", "minPoints: ~")
+    result = parse_model_output(text)
+    assert prop(result)["value"] is None and result["entities"][1]["minPoints"] is None
+    assert prop(result)["operator"] == "~"
+
+
+def test_a_quoted_tilde_stays_text():
+    text = ANSWER.replace("value: 24:7", "value: '~'")
+    assert prop(parse_model_output(text))["value"] == "~"

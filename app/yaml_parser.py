@@ -9,7 +9,8 @@ well. The answer is read once, with one repair, and never guessed at:
   ``on`` into True, ``NO`` into False, ``010`` into 8 and ``24:7`` into 1447. Only the fields
   that are numbers in the IMR become numbers: ``id``, ``source``, ``target`` and ``minPoints``
   when they are whole numbers. ``null`` and an empty value are None. Quoted values stay as
-  written, and an unquoted ``~`` is the operator "~" (it used to become None).
+  written. An unquoted ``~`` is the operator "~" (it used to become None) and, anywhere else
+  (a value, a count), None, YAML's null (it stayed the text "~").
 - Values of ``name``, ``value``, ``spatial_term``, ``operator`` and ``type`` that hold ``: `` or
   `` #``, or start with a YAML sign (``&``, ``*``, ``@``, ``%``, ``!``, ``|``, ``>``, a
   backtick or a lone quote), are quoted before reading: plain, "Bar # 1" was read as "Bar",
@@ -67,6 +68,8 @@ def _typed(value, key=None):
         return {k: _typed(v, k) for k, v in value.items()}
     if isinstance(value, list):
         return [_typed(v) for v in value]
+    if value is TILDE:
+        return "~" if key == "operator" else None
     if isinstance(value, str):
         if value in NULL_WORDS:
             return None
@@ -76,10 +79,19 @@ def _typed(value, key=None):
 
 
 class _TextLoader(yaml.SafeLoader):
-    """A safe loader that reads every plain scalar as text (no YAML 1.1 type guessing)."""
+    """A safe loader that reads every plain scalar as text (no YAML 1.1 type guessing), except
+    an unquoted ``~``, which `_typed` makes the operator "~" or None."""
 
 
+class _Tilde:
+    """An unquoted ``~`` as read, before `_typed` knows its field."""
+
+
+TILDE = _Tilde()
+_TILDE_TAG = "tag:spot,2026:tilde"
 _TextLoader.yaml_implicit_resolvers = {}
+_TextLoader.add_implicit_resolver(_TILDE_TAG, re.compile(r"^~$"), ["~"])
+_TextLoader.add_constructor(_TILDE_TAG, lambda loader, node: TILDE)
 
 
 def _quote(value: str) -> str:
