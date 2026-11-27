@@ -1,4 +1,5 @@
 import os
+import re
 import sys
 from collections.abc import Iterable
 
@@ -127,11 +128,54 @@ def is_placeholder(item):
     )
 
 
+OPERATOR_SYNONYMS = {"==": "=", "===": "=", "eq": "=", "≥": ">=", "=>": ">=", "≤": "<=", "=<": "<=",
+                     "gt": ">", "lt": "<", "ge": ">=", "le": "<="}
+COUNT_WORDS = re.compile(
+    r"^\s*(-?\d+(?:[.,]\d+)?)\s*(floors?|stor(?:e)?ys?|stories|levels?|lanes?|seats?|people|persons?|places?)?\s*$",
+    re.IGNORECASE)
+
+
+def as_whole(number: str):
+    """'10' → 10, '2.0' → 2; None when the text is not a whole number."""
+    try:
+        value = float(number.replace(",", "."))
+    except ValueError:
+        return None
+    return int(value) if value.is_integer() else None
+
+
+def comparison(item, operator, value):
+    """The operator and value of a filled filter, in the four operators the IMR knows (NLP13).
+
+    "==" is "=", ">=" of a whole number N is "> N-1" and "<=" is "< N+1" (of other numbers ">" and
+    "<"); a number never compares with "~" (height ~ 3 matched 30 and 130), and a count keeps
+    no unit word ("10 floors" is 10). Length units stay: the query API converts them. Any other
+    operator is left for the final IMR check, which names it.
+    """
+    operator = OPERATOR_SYNONYMS.get(operator.strip().lower(), operator.strip()) if operator else operator
+    numeric = str(item.get("value", "")).lower() == "***numeric***"
+    if numeric:
+        match = COUNT_WORDS.match(value)
+        if match:
+            value = match.group(1)
+        if operator == "~":
+            operator = "="
+    if operator in (">=", "<="):
+        whole = as_whole(value) if numeric or COUNT_WORDS.match(value) else None
+        if whole is not None:
+            value = str(whole - 1 if operator == ">=" else whole + 1)
+        operator = operator[0]
+    return operator, value
+
+
 def filled(item, operator, value):
     """A copy of a placeholder filter with the model's value (and operator, when it gave one)."""
+    operator, value = comparison(item, operator, value)
     new_item = {**item, "value": value}
     if operator:
         new_item["operator"] = operator
+    elif str(item.get("value", "")).lower() == "***numeric***" and new_item.get("operator") == "~":
+        new_item["operator"] = "="
     return new_item
 
 

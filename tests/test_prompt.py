@@ -97,3 +97,19 @@ def test_every_key_is_in_the_tag_index():
     if names is None:
         pytest.skip("TAG_INDEX_FILE not set")
     assert [key for key in standard_keys() if key.lower() not in names] == []
+
+
+# NLP13: numbers compare with "=" (the prompt said "~" for exact heights), and the four operators.
+
+def test_numbers_use_equals_and_the_four_operators():
+    assert 'use "~" for exact values' not in PROMPT
+    assert 'use "=" for exact values (never "~")' in PROMPT
+    assert "10 floors or more\" → > 9" in PROMPT
+    numeric = re.compile(r"^\d+(\.\d+)?(\s*[a-z]+)?$")
+    for number, sentence, output in examples():
+        for entity in output["entities"]:
+            for prop in entity.get("properties") or []:
+                if prop["name"] in ("house number", "building number"):
+                    continue
+                if numeric.match(str(prop.get("value", ""))):
+                    assert prop.get("operator") in ("=", ">", "<"), (number, prop)
