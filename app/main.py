@@ -351,6 +351,7 @@ async def transform_sentence_to_imr(body: RequestBody, request: Request = None):
     # The user's agreement to store what they type (no header: no); the debug log reads it too.
     consent = log_consent.consent_of(request.headers if request is not None else None)
     log_consent.text_allowed.set(log_consent.stores_text(consent))
+    log_consent.consent_version.set(log_consent.version_of(request.headers if request is not None else None))
     too_big = input_problem(body)
     if too_big:
         return JSONResponse(status_code=status.HTTP_400_BAD_REQUEST, content={

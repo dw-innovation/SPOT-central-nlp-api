@@ -51,6 +51,18 @@ def test_with_the_agreement_everything_is_recorded(service):
     assert record["imr"]["nodes"][0]["name"] == "cafe"
 
 
+def test_the_record_carries_the_wordings_version_with_the_agreement(service):
+    # The plan asks for the version in every record (M6 review): only with "yes", and only
+    # when it looks like a version.
+    call, *_ = service
+    _, _, logged = call(headers={"X-Spot-Log-Consent": "yes", "X-Spot-Log-Consent-Version": "draft-2026-11-27"})
+    assert logged[-1]["consentVersion"] == "draft-2026-11-27"
+    _, _, logged = call(headers={"X-Spot-Log-Consent": "no", "X-Spot-Log-Consent-Version": "draft-2026-11-27"})
+    assert logged[-1]["consentVersion"] is None
+    _, _, logged = call(headers={"X-Spot-Log-Consent": "yes", "X-Spot-Log-Consent-Version": "<b>odd</b>"})
+    assert logged[-1]["consentVersion"] is None
+
+
 def test_failures_and_unknown_models_keep_no_text_without_it(service):
     call, *_ = service
     _, _, logged = call(answer="I cannot help with Bonn.", headers={})
