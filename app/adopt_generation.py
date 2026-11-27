@@ -107,6 +107,23 @@ async def fetch_color_bundles(color: str):
         return r.json()
 
 
+VALUE_PLACEHOLDERS = ("***example***", "***numeric***")
+ANY_VALUE = "***any***"
+
+
+def has_value(prop):
+    """Whether the model gave the property a value (an operator alone is not one)."""
+    value = prop.get("value")
+    return value is not None and str(value).strip() != ""
+
+
+def without_placeholder(item):
+    """A tag filter whose placeholder value is replaced by ***any*** (the tag is present)."""
+    if isinstance(item, dict) and str(item.get("value", "")).lower() in VALUE_PLACEHOLDERS:
+        return {**item, "value": ANY_VALUE}
+    return item
+
+
 async def build_filters(node):
     """
     Build IMR-compatible filter blocks for a single parsed node.
@@ -186,15 +203,16 @@ async def build_filters(node):
                     f"Neither 'or' nor 'and' found in IMR block: {imr_block}"
                 )
 
-            if "operator" in node_flt:
-                new_ent_operator = node_flt["operator"]
-                if len(new_ent_operator) == 0:
-                    new_ent_operator = "="
+            if has_value(node_flt):
+                # An operator the model left out (or empty): each tag keeps the bundle's own,
+                # "~" for names, "=" for most (NLP2).
+                new_ent_operator = node_flt.get("operator") or None
 
                 new_ent_value = str(node_flt["value"])
                 if len(ent_property_imr) == 1:
                     ent_property_imr = ent_property_imr[0]
-                    ent_property_imr["operator"] = new_ent_operator
+                    if new_ent_operator:
+                        ent_property_imr["operator"] = new_ent_operator
                     ent_property_imr["value"] = new_ent_value
                 elif any(
                     _ent_prop["value"] in ["***example***"]
@@ -215,12 +233,14 @@ async def build_filters(node):
                         for color_value in color_values:
                             for item in ent_property_imr:
                                 new_item = item.copy()
-                                new_item["operator"] = new_ent_operator
+                                if new_ent_operator:
+                                    new_item["operator"] = new_ent_operator
                                 new_item["value"] = color_value
                                 new_ent_property_imr.append(new_item)
                     else:
                         for item in ent_property_imr:
-                            item["operator"] = new_ent_operator
+                            if new_ent_operator:
+                                item["operator"] = new_ent_operator
                             item["value"] = new_ent_value
                             new_ent_property_imr.append(item)
 
@@ -230,9 +250,10 @@ async def build_filters(node):
                     new_ent_property_imr = {"or": ent_property_imr}
                     ent_property_imr = new_ent_property_imr
             else:
-                if isinstance(ent_property_imr, list):
-                    new_ent_property_imr = {"or": ent_property_imr}
-                    ent_property_imr = new_ent_property_imr
+                # No value: the property means "has this tag". A placeholder left in the
+                # filter would be searched as the literal text "***example***" and match
+                # nothing (NLP2), so it becomes ***any***, the query API's "tag present".
+                ent_property_imr = {"or": [without_placeholder(item) for item in ent_property_imr]}
 
             node_flts.append(ent_property_imr)
 

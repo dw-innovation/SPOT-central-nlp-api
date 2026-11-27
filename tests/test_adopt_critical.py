@@ -138,3 +138,46 @@ def test_the_cluster_passes_the_final_imr_check():
             assert check.imr_problem(imr) is None, given
     finally:
         sys.path.pop(0)
+
+
+# NLP2: a property without an operator became a literal "***example***" filter.
+
+def test_a_value_without_an_operator_is_used_with_the_bundles_operator():
+    props = leaves(filters({"id": 0, "name": "restaurant", "type": "nwr",
+                            "properties": [{"name": "cuisine", "value": "italian"}]}))
+    assert props == [{"key": "cuisine", "operator": "=", "value": "italian"}]
+
+
+def test_a_name_without_an_operator_keeps_the_fuzzy_match():
+    props = leaves(filters({"id": 0, "name": "cafe", "type": "nwr",
+                            "properties": [{"name": "name", "value": "Mondschein"}]}))
+    assert props == [{"or": [{"key": "name", "operator": "~", "value": "Mondschein"},
+                             {"key": "brand", "operator": "~", "value": "Mondschein"}]}]
+
+
+def test_an_empty_operator_keeps_the_bundles_operator():
+    props = leaves(filters({"id": 0, "name": "cafe", "type": "nwr",
+                            "properties": [{"name": "name", "operator": "", "value": "Mond"}]}))
+    assert {leaf["operator"] for leaf in props[0]["or"]} == {"~"}
+
+
+@pytest.mark.parametrize("prop", [{"name": "cuisine"}, {"name": "cuisine", "operator": "="},
+                                  {"name": "cuisine", "operator": "=", "value": ""}],
+                         ids=["bare", "operator only", "empty value"])
+def test_a_property_without_a_value_means_the_tag_is_present(prop):
+    props = leaves(filters({"id": 0, "name": "restaurant", "type": "nwr", "properties": [prop]}))
+    assert props == [{"or": [{"key": "cuisine", "operator": "=", "value": "***any***"}]}]
+
+
+def test_a_boolean_property_keeps_its_tags():
+    props = leaves(filters({"id": 0, "name": "cafe", "type": "nwr",
+                            "properties": [{"name": "outdoor seating"}]}))
+    assert props == INDEX["outdoor seating"]
+
+
+def test_no_placeholder_is_left_in_any_filter():
+    imr = run({"area": {"type": "bbox"}, "entities": [
+        {"id": 0, "name": "cafe", "type": "nwr", "properties": [
+            {"name": "name"}, {"name": "height"}, {"name": "cuisine", "value": "greek"}]}]})["imr"]
+    text = str(imr)
+    assert "***example***" not in text and "***numeric***" not in text
