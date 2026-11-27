@@ -44,13 +44,13 @@ def test_outdoor_seating_is_a_property_not_a_name():
     # The names list said "outdoor seating" (NOT "seating area") is a name, the property list
     # that it is a boolean property.
     assert '"outdoor seating" (NOT' not in PROMPT
-    assert '"outdoor seating", "wi-fi zone"' in PROMPT
+    assert '- boolean features: "outdoor seating",' in PROMPT
 
 
 def test_material_rule_matches_its_example():
-    # "cement transit shelter" → building material, but the rule said "not building material
-    # unless it's a building".
-    assert "cement transit shelter\" → name: \"transit shelter\", property: building material" in PROMPT
+    # A shelter → building material, but the rule said "not building material unless it's a
+    # building".
+    assert "brick bus shelter\" → name: \"bus shelter\", property: building material" in PROMPT
     assert "unless it's a building" not in PROMPT
 
 
@@ -126,7 +126,7 @@ def test_vague_counts_have_a_number():
 def test_rules_for_or_negation_and_other_scripts():
     assert 'Alternatives with "or"' in PROMPT
     assert "NEVER turn it into a positive filter" in PROMPT
-    assert "not more than 100 m" in PROMPT  # a limit is not a negation
+    assert "not more than 300 m" in PROMPT  # a limit is not a negation
     assert "Never translate or transliterate a name" in PROMPT
 
 
