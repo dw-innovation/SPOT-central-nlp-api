@@ -647,7 +647,7 @@ async def adopt_generation(parsed_result):
         processed_nodes = []
         for position, node in enumerate(parsed_result["nodes"]):
             if id(node) not in filters_of:
-                print(f"{node} has not the required name field and no type to use as fallback!")
+                print("A node has not the required name field and no type to use as fallback!")  # no text: decision I
                 dropped.append((id_of(position, node), None))
                 continue
             node_filters = filters_of[id(node)]

@@ -111,7 +111,8 @@ def endpoint(monkeypatch, tmp_path):
         monkeypatch.setitem(main.MODEL_INFERENCES, "llmhub", model)
         answer = TestClient(main.app).post("/transform-sentence-to-imr", json={
             "sentence": "Cafes near a pharmacy", "model": "llmhub", "username": "test",
-            "environment": "test"})
+            "environment": "test"},
+            headers={"X-Spot-Log-Consent": "yes"})  # the record keeps text only with the agreement
         return answer, model, logged
 
     yield call

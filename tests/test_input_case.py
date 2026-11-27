@@ -43,7 +43,8 @@ def test_the_model_gets_the_sentence_as_written(modules, monkeypatch):
     monkeypatch.setattr(main, "log_to_mongodb", log)
     from fastapi.testclient import TestClient
     answer = TestClient(main.app).post("/transform-sentence-to-imr", json={
-        "sentence": SENTENCE, "model": "llmhub", "username": "test", "environment": "test"})
+        "sentence": SENTENCE, "model": "llmhub", "username": "test", "environment": "test"},
+        headers={"X-Spot-Log-Consent": "yes"})  # the log keeps the text only with the agreement
     assert answer.status_code == 200
     assert answer.json()["inputSentence"] == SENTENCE
     assert sent == [SENTENCE, SENTENCE]  # to the model, and into the log

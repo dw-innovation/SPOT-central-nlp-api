@@ -44,7 +44,7 @@ def service(monkeypatch, tmp_path):
     monkeypatch.setattr(adopt, "search_osm_tag", search)
     from fastapi.testclient import TestClient
 
-    def call(answer=GOOD_ANSWER, model="llmhub", error=None):
+    def call(answer=GOOD_ANSWER, model="llmhub", error=None, headers=None):
         async def query(sentence, environment):
             sent.append(sentence)
             if error is not None:
@@ -52,8 +52,10 @@ def service(monkeypatch, tmp_path):
             return llmhub.LLMHubResponse(content=answer)
 
         monkeypatch.setattr(llmhub, "query", query)
+        # These tests read the text of the records: the user agreed to it (decision I).
         response = TestClient(main.app).post("/transform-sentence-to-imr", json={
-            "sentence": "Cafes in Bonn", "model": model, "username": "test", "environment": "test"})
+            "sentence": "Cafes in Bonn", "model": model, "username": "test", "environment": "test"},
+            headers={"X-Spot-Log-Consent": "yes"} if headers is None else headers)
         return response, sent, logged
 
     yield call, main, adopt, monkeypatch

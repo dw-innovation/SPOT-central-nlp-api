@@ -13,6 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from health import run_health_checks
 from imr_check import SCHEMA as IMR_SCHEMA, imr_problem
+import log_consent
 import service_auth
 from llmhub_inference import LLMHubInference
 from loguru import logger
@@ -252,6 +253,11 @@ async def log_to_mongodb(document: dict) -> None:
         logger.error(f"Failed to log inference result to MongoDB: {e}")
 
 
+async def record(document: dict, consent: bool) -> None:
+    """Store a request record with text only for users who agreed (log_consent.py)."""
+    await log_to_mongodb(log_consent.scrub(document, consent))
+
+
 REQUEST_ID = re.compile(r"^[A-Za-z0-9-]{8,64}$")
 
 
@@ -280,13 +286,14 @@ def record_fields(model: str, request_id: Optional[str] = None) -> dict:
 
 
 async def imr_invalid_response(sentence, model, username, raw_output, imr, problem, warnings=(),
-                               request_id=None):
+                               request_id=None, consent=False):
     """A 422 for a final IMR that does not fit the IMR schema; logged with the model output and
     the warnings of the conversion (what was left out), as a success is."""
     warnings = list(warnings)
     message = f"imrInvalid: the model's search does not fit {IMR_SCHEMA['$id']}: {problem}"
-    logger.error(message)
-    await log_to_mongodb(
+    # The problem can quote a name the user typed: the log line has it only with the agreement.
+    logger.error(message if log_consent.stores_text(consent) else "imrInvalid")
+    await record(
         {
             "timestamp": f"{datetime.now():%Y-%m-%d %H:%M:%S%z}",
             "inputSentence": sentence,
@@ -299,7 +306,8 @@ async def imr_invalid_response(sentence, model, username, raw_output, imr, probl
             "warnings": warnings,
             "username": username,
             **record_fields(model, request_id),
-        }
+        },
+        consent,
     )
     return JSONResponse(
         status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -340,6 +348,9 @@ async def transform_sentence_to_imr(body: RequestBody, request: Request = None):
     # As the user wrote it: lowercasing lost the case of names and broke the Turkish İ (NLP14).
     sentence = body.sentence
     request_id = request_id_of(request)
+    # The user's agreement to store what they type (no header: no); the debug log reads it too.
+    consent = log_consent.consent_of(request.headers if request is not None else None)
+    log_consent.text_allowed.set(log_consent.stores_text(consent))
     too_big = input_problem(body)
     if too_big:
         return JSONResponse(status_code=status.HTTP_400_BAD_REQUEST, content={
@@ -350,7 +361,7 @@ async def transform_sentence_to_imr(body: RequestBody, request: Request = None):
         # answer, and no record showed the prompts it lost.
         message = f"unknownModel: '{body.model}' is not one of {sorted(MODEL_INFERENCES)}"
         logger.error(message)
-        await log_to_mongodb({
+        await record({
             "timestamp": f"{datetime.now():%Y-%m-%d %H:%M:%S%z}",
             "inputSentence": sentence,
             "modelVersion": body.model,
@@ -359,7 +370,7 @@ async def transform_sentence_to_imr(body: RequestBody, request: Request = None):
             "error": message,
             "username": body.username,
             **record_fields(body.model, request_id),
-        })
+        }, consent)
         return JSONResponse(status_code=status.HTTP_400_BAD_REQUEST, content={
             "status": "error", "errorType": "unknownModel", "message": message})
     environment = body.environment
@@ -387,13 +398,16 @@ async def transform_sentence_to_imr(body: RequestBody, request: Request = None):
                     # retry a model answer that was read without an error.
                     return await imr_invalid_response(
                         sentence, model, username, raw_output, adopted_result["imr"], problem,
-                        adopted_result.get("warnings", []), request_id,
+                        adopted_result.get("warnings", []), request_id, consent,
                     )
 
                 logger.info(f"Endpoint attempt {attempt} succeeded.")
                 warnings = adopted_result.get("warnings", [])
                 for warning in warnings:
-                    logger.warning(f"Left out of the search: {warning.get('message')}")
+                    # The message names what the user typed: only with the agreement.
+                    logger.warning(f"Left out of the search: {warning.get('message')}"
+                                   if log_consent.stores_text(consent)
+                                   else f"Left out of the search: {warning.get('type')}")
                 model_result = {
                     "timestamp": f"{datetime.now():%Y-%m-%d %H:%M:%S%z}",
                     "inputSentence": sentence,
@@ -405,8 +419,8 @@ async def transform_sentence_to_imr(body: RequestBody, request: Request = None):
                     "status": "success",
                     "username": username,
                 }
-                await log_to_mongodb({**model_result, **record_fields(model, request_id),
-                                      "attempts": attempt})
+                await record({**model_result, **record_fields(model, request_id),
+                              "attempts": attempt}, consent)
                 return model_result
 
             raise Exception(
@@ -418,16 +432,20 @@ async def transform_sentence_to_imr(body: RequestBody, request: Request = None):
             last_stage = stage
             last_raw_output = raw_output if raw_output is not None else last_raw_output
             wait = 2 ** (attempt - 1)  # 1s, 2s, 4s, 8s, 16s
+            # The error can quote the model's answer: its text only with the agreement.
             logger.warning(
-                f"Endpoint attempt {attempt}/{MAX_RETRIES} failed: {e}. Retrying in {wait}s..."
+                f"Endpoint attempt {attempt}/{MAX_RETRIES} failed: "
+                f"{e if log_consent.stores_text(consent) else type(e).__name__}. "
+                f"Retrying in {wait}s..."
             )
             if attempt < MAX_RETRIES:
                 await asyncio.sleep(wait)
 
     code, error_type = failure_kind(last_stage, last_error)
     message = f"{error_type}: failed after {MAX_RETRIES} attempts. Last error: {last_error}"
-    logger.error(message)
-    await log_to_mongodb(
+    logger.error(message if log_consent.stores_text(consent)
+                 else f"{error_type}: failed after {MAX_RETRIES} attempts ({type(last_error).__name__})")
+    await record(
         {
             "timestamp": f"{datetime.now():%Y-%m-%d %H:%M:%S%z}",
             "inputSentence": sentence,
@@ -440,7 +458,8 @@ async def transform_sentence_to_imr(body: RequestBody, request: Request = None):
             "rawOutput": last_raw_output,
             "attempts": MAX_RETRIES,
             **record_fields(model, request_id),
-        }
+        },
+        consent,
     )
     return JSONResponse(status_code=code, content={"status": "error", "errorType": error_type,
                                                    "message": message})

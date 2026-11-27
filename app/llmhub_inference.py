@@ -7,6 +7,7 @@ from adopt_generation import adopt_generation
 from dotenv import load_dotenv
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
+import log_consent
 from loguru import logger
 from pydantic import ValidationError
 from yaml_parser import validate_and_fix_yaml
@@ -137,7 +138,9 @@ class LLMHubInference:
         return response.content
 
     async def adopt(self, raw_response: str) -> dict:
-        logger.debug(f"Raw LLMHub response: {raw_response}")
+        # The model's answer is made from what the user typed: logged only with the agreement.
+        if log_consent.text_allowed.get():
+            logger.debug(f"Raw LLMHub response: {raw_response}")
         result = validate_and_fix_yaml(raw_response)
         result = await adopt_generation(result)
         return result

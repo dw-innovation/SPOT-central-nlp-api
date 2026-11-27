@@ -45,6 +45,7 @@ their own variables.)
 | `MAX_SENTENCE_CHARS` | Longest sentence read, default `2000`; a longer one is a 400 `invalidInput`, as is a `model`, `username` or `environment` of more than 128 characters (NLP15). A `model` other than `llmhub` is a 400 `unknownModel`. |
 | `LOG_FILE` | The debug log file (every model answer), default `llmhub_inference.log`; empty switches it off. |
 | `LOG_ROTATION` / `LOG_RETENTION` | The debug log is cut every `1 day` and kept `14 days` (defaults; empty keeps the default). |
+| `NLP_RECORD_TEXT` | What a request record (and the debug log) keeps of what the user typed: `consent` (default) the sentence, the model's answer and the search only when the request carries `X-Spot-Log-Consent: yes` (the frontend sends the user's answer; no header = no), otherwise no text (status, error type, model, user id, request id, attempts, `sentenceChars`); `never`; `always` (everyone: the local stack only). Every record carries `consent`. |
 | `NLP_RECORD_TTL_DAYS` | Optional. Request records in MongoDB are deleted that many days after `createdAt` (a TTL index; more than 0). Unset, they are kept, as before; how long is a decision for the team. |
 
 ### 🔍 Tag search

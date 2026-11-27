@@ -349,7 +349,8 @@ def test_the_endpoint_sends_the_warnings_on(monkeypatch, tmp_path):
     try:
         answer = TestClient(main.app).post("/transform-sentence-to-imr", json={
             "sentence": "Cafes near a pharmacy and an invented lamp", "model": "llmhub",
-            "username": "test", "environment": "test"})
+            "username": "test", "environment": "test"},
+            headers={"X-Spot-Log-Consent": "yes"})  # the record keeps text only with the agreement
     finally:
         for name in ("main", "llmhub_inference", "imr_check"):
             sys.modules.pop(name, None)
