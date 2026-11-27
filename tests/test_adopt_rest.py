@@ -80,3 +80,34 @@ def test_a_house_number_keeps_its_partial_match():
 def test_an_unknown_operator_is_left_for_the_final_check():
     leaf = prop_leaf("cuisine", "!=", "italian", entity="cafe")
     assert leaf["operator"] == "!="
+
+
+# NLP16: two objects of the same name; the query API rejects the query (duplicateNodeNames).
+
+def test_objects_of_the_same_name_get_a_number():
+    answer = {"area": {"type": "bbox"}, "entities": [
+        {"id": 0, "name": "bakery", "type": "nwr"}, {"id": 1, "name": "cafe", "type": "nwr"},
+        {"id": 2, "name": "bakery", "type": "nwr"}, {"id": 3, "name": "bakery", "type": "nwr"}],
+        "relations": [{"source": 0, "target": 2, "type": "distance", "value": "100 m"}]}
+    imr = run(answer)["imr"]
+    assert [n["name"] for n in imr["nodes"]] == ["bakery", "cafe", "bakery 2", "bakery 3"]
+    assert imr["nodes"][0]["display_name"] == imr["nodes"][2]["display_name"]
+    assert imr["edges"] == [{"source": 0, "target": 2, "type": "distance", "value": "100 m"}]
+
+
+def test_a_number_already_taken_is_skipped_and_case_does_not_count():
+    nodes = [{"name": "bakery 2"}, {"name": "bakery"}, {"name": "Bakery"}]
+    assert [n["name"] for n in adopt.unique_names(nodes)] == ["bakery 2", "bakery", "Bakery 3"]
+
+
+def test_same_names_pass_the_query_apis_check():
+    import importlib
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
+    check = importlib.import_module("imr_check")
+    answer = {"area": {"type": "area", "value": "invented town"}, "entities": [
+        {"id": 0, "name": "cafe", "type": "nwr"}, {"id": 1, "name": "cafe", "type": "nwr"}]}
+    imr = run(answer)["imr"]
+    assert check.imr_problem(imr) is None
+    assert len({n["name"].lower() for n in imr["nodes"]}) == 2

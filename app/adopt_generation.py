@@ -425,6 +425,27 @@ def cluster_fields(node, relations=None):
     return {"minPoints": as_min_points(min_points), "maxDistance": as_distance(max_distance)}
 
 
+def unique_names(nodes):
+    """Nodes with names the query API accepts: a second "bakery" is "bakery 2" (NLP16).
+
+    The query API rejects two nodes of the same name (duplicateNodeNames), which the model writes
+    for "a bakery next to another bakery" or "either a McDonald's or a Burger King"
+    (restaurant, restaurant). The first keeps its name; display names stay as they are.
+    """
+    taken = {str(node["name"]).lower() for node in nodes}
+    seen = set()
+    for node in nodes:
+        name = str(node["name"])
+        if name.lower() in seen:
+            number = 2
+            while f"{name} {number}".lower() in taken:
+                number += 1
+            node["name"] = f"{name} {number}"
+            taken.add(node["name"].lower())
+        seen.add(node["name"].lower())
+    return nodes
+
+
 def dropped_warning(name, relations):
     """What the user is told about an object left out of the search (INF5)."""
     what = f'"{name}"' if name else "an object without a name"
@@ -537,7 +558,7 @@ async def adopt_generation(parsed_result):
             else:
                 dropped.append((node.get("id"), node["name"]))
 
-        parsed_result["nodes"] = processed_nodes
+        parsed_result["nodes"] = unique_names(processed_nodes)
 
         rels = parsed_result.pop("relations", None)
         dropped_ids = {node_id for node_id, _ in dropped}
