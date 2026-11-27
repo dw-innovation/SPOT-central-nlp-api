@@ -65,6 +65,14 @@ their own variables.)
 The prompt is part of the image: deploy a prompt change by building a new image, not by
 editing a file on the server.
 
+Every request leaves one record, the refused ones too (an unknown model, an IMR that does not
+fit the schema, a failure after the retries), with `requestId` = the caller's `X-Request-ID`
+(the frontend's error and request records carry the same id). A day without records means the
+logging stopped (as from 1 June to 11 August 2026): `python app/log_check.py [--days 7] [--min
+1]` counts the records per UTC day of the last full days and exits with 1 when one has fewer
+than `--min`; it reads only, with the same `MONGO_*` settings (`--collection requests` checks
+the frontend's request log).
+
 ---
 
 ## 🔑 Features

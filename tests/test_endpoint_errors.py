@@ -176,3 +176,31 @@ def test_health_names_the_prompt(service):
     body = TestClient(main.app).get("/health").json()
     assert body["prompt"]["sha256"] == hashlib.sha256(b"invented prompt").hexdigest()
     assert body["prompt"]["file"].endswith("prompt.txt")
+
+
+# INF25: every request leaves a record, and the record carries the caller's request id.
+
+def test_an_unknown_model_is_logged_too(service):
+    call, *_ = service
+    response, sent, logged = call(model="t5")
+    assert response.status_code == 400
+    assert len(logged) == 1
+    record = logged[0]
+    assert record["status"] == "error" and record["errorType"] == "unknownModel"
+    assert record["inputSentence"] == "Cafes in Bonn" and record["modelVersion"] == "t5"
+    assert record["username"] == "test" and record["createdAt"] is not None
+
+
+def test_records_carry_the_callers_request_id(service):
+    call, main, *_ = service
+    from fastapi.testclient import TestClient
+
+    logged = call()[2]  # installs the model stand-in
+    logged.clear()
+    client = TestClient(main.app)
+    body = {"sentence": "Cafes in Bonn", "model": "llmhub", "username": "test", "environment": "test"}
+    client.post("/transform-sentence-to-imr", json=body, headers={"X-Request-ID": "req-12345678"})
+    client.post("/transform-sentence-to-imr", json={**body, "model": "t5"},
+                headers={"X-Request-ID": "req-87654321"})
+    client.post("/transform-sentence-to-imr", json=body, headers={"X-Request-ID": "bad id!"})
+    assert [record["requestId"] for record in logged] == ["req-12345678", "req-87654321", None]

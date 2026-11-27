@@ -1,5 +1,6 @@
 import asyncio
 import os
+import re
 from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
@@ -213,20 +214,35 @@ async def log_to_mongodb(document: dict) -> None:
         logger.error(f"Failed to log inference result to MongoDB: {e}")
 
 
-def record_fields(model: str) -> dict:
+REQUEST_ID = re.compile(r"^[A-Za-z0-9-]{8,64}$")
+
+
+def request_id_of(request: Optional[Request]) -> Optional[str]:
+    """The caller's X-Request-ID when it is a sane id (the frontend sends one per request, its
+    error and request records carry the same), else None (INF25)."""
+    if request is None:
+        return None
+    sent = request.headers.get("x-request-id")
+    return sent if sent and REQUEST_ID.match(sent) else None
+
+
+def record_fields(model: str, request_id: Optional[str] = None) -> dict:
     """What every log record carries besides its result (NLP11, NLP27): the time as a real UTC
     date (`createdAt`; `timestamp` stays the local text the analytics export reads), the model
-    the hub ran (`modelId`; `modelVersion` is only the path, "llmhub") and the sha256 of the
-    system prompt (`promptSha256`), so a record says which prompt answered."""
+    the hub ran (`modelId`; `modelVersion` is only the path, "llmhub"), the sha256 of the
+    system prompt (`promptSha256`), so a record says which prompt answered, and the caller's
+    request id (`requestId`), which joins it with the frontend's records (INF25)."""
     inference = MODEL_INFERENCES.get(model)
     return {
         "createdAt": datetime.now(timezone.utc),
         "modelId": getattr(inference, "model_id", None),
         "promptSha256": getattr(inference, "prompt_sha256", None),
+        "requestId": request_id,
     }
 
 
-async def imr_invalid_response(sentence, model, username, raw_output, imr, problem, warnings=()):
+async def imr_invalid_response(sentence, model, username, raw_output, imr, problem, warnings=(),
+                               request_id=None):
     """A 422 for a final IMR that does not fit the IMR schema; logged with the model output and
     the warnings of the conversion (what was left out), as a success is."""
     warnings = list(warnings)
@@ -244,7 +260,7 @@ async def imr_invalid_response(sentence, model, username, raw_output, imr, probl
             "error": message,
             "warnings": warnings,
             "username": username,
-            **record_fields(model),
+            **record_fields(model, request_id),
         }
     )
     return JSONResponse(
@@ -261,7 +277,7 @@ async def imr_invalid_response(sentence, model, username, raw_output, imr, probl
     response_model=Response,
     status_code=status.HTTP_200_OK,
 )
-async def transform_sentence_to_imr(body: RequestBody):
+async def transform_sentence_to_imr(body: RequestBody, request: Request = None):
     """
     Transforms an input sentence into an intermediate representation (IMR)
     using the specified model ('llmhub').
@@ -285,11 +301,25 @@ async def transform_sentence_to_imr(body: RequestBody):
     """
     # As the user wrote it: lowercasing lost the case of names and broke the Turkish İ (NLP14).
     sentence = body.sentence
+    request_id = request_id_of(request)
     if body.model not in MODEL_INFERENCES:
         # A model this service does not have: no use retrying (it raised a KeyError, retried).
+        # Logged like every other request (INF25): the frontend's old default "t5" got this
+        # answer, and no record showed the prompts it lost.
+        message = f"unknownModel: '{body.model}' is not one of {sorted(MODEL_INFERENCES)}"
+        logger.error(message)
+        await log_to_mongodb({
+            "timestamp": f"{datetime.now():%Y-%m-%d %H:%M:%S%z}",
+            "inputSentence": sentence,
+            "modelVersion": body.model,
+            "status": "error",
+            "errorType": "unknownModel",
+            "error": message,
+            "username": body.username,
+            **record_fields(body.model, request_id),
+        })
         return JSONResponse(status_code=status.HTTP_400_BAD_REQUEST, content={
-            "status": "error", "errorType": "unknownModel",
-            "message": f"unknownModel: '{body.model}' is not one of {sorted(MODEL_INFERENCES)}"})
+            "status": "error", "errorType": "unknownModel", "message": message})
     environment = body.environment
     model = body.model
     username = body.username
@@ -315,7 +345,7 @@ async def transform_sentence_to_imr(body: RequestBody):
                     # retry a model answer that was read without an error.
                     return await imr_invalid_response(
                         sentence, model, username, raw_output, adopted_result["imr"], problem,
-                        adopted_result.get("warnings", []),
+                        adopted_result.get("warnings", []), request_id,
                     )
 
                 logger.info(f"Endpoint attempt {attempt} succeeded.")
@@ -333,7 +363,8 @@ async def transform_sentence_to_imr(body: RequestBody):
                     "status": "success",
                     "username": username,
                 }
-                await log_to_mongodb({**model_result, **record_fields(model), "attempts": attempt})
+                await log_to_mongodb({**model_result, **record_fields(model, request_id),
+                                      "attempts": attempt})
                 return model_result
 
             raise Exception(
@@ -366,7 +397,7 @@ async def transform_sentence_to_imr(body: RequestBody):
             # the last answer the model gave, so a failure can be read again (NLP11)
             "rawOutput": last_raw_output,
             "attempts": MAX_RETRIES,
-            **record_fields(model),
+            **record_fields(model, request_id),
         }
     )
     return JSONResponse(status_code=code, content={"status": "error", "errorType": error_type,
