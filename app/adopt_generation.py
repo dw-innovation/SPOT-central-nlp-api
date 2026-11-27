@@ -294,7 +294,7 @@ async def build_filters(node, warnings=None):
         else:
             processed_filters.extend(ent_filters)
 
-    if "properties" in node:
+    if node.get("properties"):  # "properties:" left empty is no property
         node_flts = []
 
         node_flts.append(processed_filters[0])
@@ -583,7 +583,7 @@ async def adopt_generation(parsed_result):
                 display.append({
                     "name": node["name"],
                     "display_name": display_name,
-                    "display_props": node["properties"] if "properties" in node else [],
+                    "display_props": node.get("properties") or [],
                 })
                 cluster = cluster_fields(node, parsed_result.get("relations"))
                 if cluster is not None:

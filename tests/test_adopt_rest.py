@@ -210,6 +210,12 @@ def test_entities_left_empty_or_out_are_nothing_to_search(answer):
     assert [w["type"] for w in result["warnings"]] == ["nothingToSearch"]
 
 
+def test_properties_left_empty_are_no_properties():
+    result = run({"area": {"type": "bbox"}, "entities": [{"id": 0, "name": "cafe", "type": "nwr", "properties": None}]})
+    assert result["imr"]["nodes"][0]["filters"] == CAFE  # was a TypeError
+    assert result["display"][0]["display_props"] == []
+
+
 def test_objects_left_out_are_not_called_nothing_to_search():
     result = run({"area": {"type": "bbox"}, "entities": [{"id": 0, "name": "zorblax", "type": "nwr"}]})
     assert [w["type"] for w in result["warnings"]] == ["objectDropped"]
