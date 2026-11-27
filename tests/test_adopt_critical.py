@@ -381,3 +381,20 @@ def test_an_empty_name_is_the_models_fault(name):
     answer["entities"][1]["name"] = name
     with pytest.raises(adopt.AdoptFuncError, match="empty name"):
         run(answer)
+
+
+def test_a_dropped_object_without_id_takes_its_relations_with_it():
+    answer = two_objects_and_a_lamp()
+    del answer["entities"][2]["id"]  # the relations still name it by its place, 2
+    result = run(answer)
+    assert result["imr"]["edges"] == [{"source": 0, "target": 1, "type": "distance", "value": "200 m"}]
+    assert result["warnings"][0]["name"] == "invented lamp" and result["warnings"][0]["relationsDropped"] == 2
+
+
+def test_a_dropped_object_without_id_whose_place_is_taken_keeps_the_relations():
+    # ids 1, 2, 0 by hand: the object without id at place 1 cannot be told from the cafe (id 1)
+    answer = {"area": {"type": "bbox"}, "entities": [
+        {"id": 2, "name": "pharmacy"}, {"name": "invented lamp"}, {"id": 1, "name": "cafe"}],
+        "relations": [{"source": 1, "target": 2, "type": "distance", "value": "50 m"}]}
+    result = run(answer)
+    assert len(result["imr"]["edges"]) == 1 and result["warnings"][0]["relationsDropped"] == 0

@@ -633,11 +633,21 @@ async def adopt_generation(parsed_result):
             property_warnings.extend(warnings)
         filters_of = {id(node): node_filters for node, node_filters in zip(searched, all_filters)}
 
+        # A node the model wrote without `id` is known to the relations by its position, as the
+        # prompt numbers objects from 0, unless another node has that id; its relations were
+        # kept when it was dropped, and the query API then rejected the whole query.
+        given_ids = [node.get("id") for node in parsed_result["nodes"]]
+
+        def id_of(position, node):
+            if node.get("id") is not None:
+                return node["id"]
+            return position if position not in given_ids else None
+
         processed_nodes = []
-        for node in parsed_result["nodes"]:
+        for position, node in enumerate(parsed_result["nodes"]):
             if id(node) not in filters_of:
                 print(f"{node} has not the required name field and no type to use as fallback!")
-                dropped.append((node.get("id"), None))
+                dropped.append((id_of(position, node), None))
                 continue
             node_filters = filters_of[id(node)]
             display_name = display_name_of(node["name"])
@@ -673,12 +683,12 @@ async def adopt_generation(parsed_result):
                         }
                     )
             else:
-                dropped.append((node.get("id"), node["name"]))
+                dropped.append((id_of(position, node), node["name"]))
 
         parsed_result["nodes"] = unique_names(processed_nodes)
 
         rels = parsed_result.pop("relations", None)
-        dropped_ids = {node_id for node_id, _ in dropped}
+        dropped_ids = {node_id for node_id, _ in dropped if node_id is not None}
         relations_dropped = {node_id: 0 for node_id in dropped_ids}
         if rels is not None:
             kept_rels = []
