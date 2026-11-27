@@ -152,7 +152,8 @@ relations:
   - source: 0
     target: 1
     type: distance
-    value: 300 m
+    value: 250 m
+    spatial_term: near
 
 EXAMPLE 3:
 
@@ -241,10 +242,6 @@ entities:
   - id: 0
     type: nwr
     name: hotel
-    properties:
-      - name: building number
-        operator: '~'
-        value: '76'
   - id: 1
     type: nwr
     name: second hand shop
@@ -275,7 +272,7 @@ entities:
       - name: floors
         operator: '='
         value: 2
-      - name: brand name
+      - name: name
         operator: '~'
         value: Master Farma
   - id: 1
@@ -319,8 +316,8 @@ relations:
   - source: 0
     target: 1
     type: distance
-    value: 100 m
-    spatial_term: not far away
+    value: 250 m
+    spatial_term: near
   - source: 0
     target: 2
     type: distance
@@ -337,7 +334,7 @@ area:
 entities:
   - id: 0
     type: nwr
-    name: indoor climbing wall
+    name: climbing wall
     properties:
       - name: height
         operator: '>'
@@ -382,7 +379,7 @@ entities:
     properties:
       - name: floors
         operator: '>'
-        value: 10
+        value: 9
   - id: 2
     type: nwr
     name: water

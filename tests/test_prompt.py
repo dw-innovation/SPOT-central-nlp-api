@@ -135,3 +135,72 @@ def test_a_request_map_data_cannot_answer_has_no_entities():
     assert refusals, "an example of a request that cannot be searched"
     for number, sentence, output in refusals:
         assert "minute walk" in sentence and not output.get("relations")
+
+
+# NLP8: examples that taught wrong output ("near" as 300 m and as 100 m, an invented building
+# number, a renamed object, "10 or more" as > 10, "named X" as a brand name).
+
+PARAPHRASES = {"very near": "very close"}  # example 1: "very close by"
+
+
+def distance_table():
+    table = {}
+    for metres, terms in re.findall(r"^- (\d+) m: (.+)$", PROMPT, re.MULTILINE):
+        for term in re.findall(r'"([^"]+)"', terms):
+            table[term] = f"{metres} m"
+    return table
+
+
+def numbers_in(text):
+    return {float(n.replace(",", "")) for n in re.findall(r"\d+(?:[.,]\d+)?", text)}
+
+
+def test_distances_follow_the_table_or_the_sentence():
+    table = distance_table()
+    for number, sentence, output in examples():
+        lowered = sentence.lower()
+        for rel in output.get("relations") or []:
+            if rel["type"] != "distance":
+                continue
+            term = rel.get("spatial_term")
+            if term:
+                assert term in lowered or PARAPHRASES.get(term, "\0") in lowered, (number, term)
+                assert rel["value"] == table[term], (number, term, rel["value"])
+            else:
+                assert numbers_in(rel["value"]) <= numbers_in(sentence), (number, rel)
+
+
+def test_entity_names_come_from_the_sentence():
+    for number, sentence, output in examples():
+        for entity in output["entities"]:
+            name = entity["name"].removeprefix("brand:").lower()
+            assert name in sentence.lower(), (number, name)
+
+
+def test_property_values_come_from_the_sentence():
+    for number, sentence, output in examples():
+        lowered = sentence.lower()
+        for entity in output["entities"]:
+            for prop in entity.get("properties") or []:
+                value = str(prop.get("value") or "")
+                if not value:
+                    continue
+                found = numbers_in(value)
+                if found:
+                    sentence_numbers = numbers_in(sentence)
+                    if "or more" in lowered or "at least" in lowered:
+                        sentence_numbers |= {n - 1 for n in sentence_numbers}
+                        assert found <= sentence_numbers and prop["operator"] == ">", (number, prop)
+                        assert found.isdisjoint(numbers_in(sentence)), (number, prop)  # not > N
+                    assert found <= sentence_numbers, (number, prop)
+                else:
+                    assert value.lower() in lowered, (number, prop)
+
+
+def test_named_means_the_name_property():
+    for number, sentence, output in examples():
+        named = re.search(r"\b(?:named|called) ([A-Z][\w' ]+?)(?= next| near| in |,|$)", sentence)
+        if not named:
+            continue
+        props = [p for e in output["entities"] for p in e.get("properties") or []]
+        assert {"name": "name", "operator": "~", "value": named.group(1)} in props, number
