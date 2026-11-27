@@ -61,7 +61,7 @@ def mint(secret: str, sub: str = "frontend", scope: str = "service", ttl: int = 
     if len(secret or "") < MIN_SECRET_LENGTH:
         raise ValueError(f"the secret needs at least {MIN_SECRET_LENGTH} characters")
     issued = int(now if now is not None else time.time())
-    header = _b64(json.dumps({"alg": "HS256", "typ": "JWT"}).encode())
+    header = _b64(json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode())
     claims = {"iss": ISSUER, "sub": sub, "scope": scope, "iat": issued, "exp": issued + int(ttl)}
     payload = _b64(json.dumps(claims, separators=(",", ":")).encode())
     return f"{header}.{payload}.{_sign(secret, f'{header}.{payload}')}"
