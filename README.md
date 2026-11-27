@@ -110,7 +110,9 @@ and skips when neither is there.
 An object the tag search finds no OSM tags for is left out of the search together with its
 relations, so the rest still runs. The answer then has `warnings`, one per object left out:
 `{"type": "objectDropped", "name": ..., "relationsDropped": ..., "message": ...}`; the frontend
-shows each `message` to the user. `warnings` is empty when nothing was left out.
+shows each `message` to the user. A property the tag search finds no tags for is left out
+the same way, with `{"type": "propertyDropped", "object": ..., "name": ..., "message": ...}`.
+`warnings` is empty when nothing was left out.
 
 ---
 

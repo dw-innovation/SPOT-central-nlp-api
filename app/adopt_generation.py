@@ -234,7 +234,7 @@ async def colour_values(colour: str) -> list:
     return [word]
 
 
-async def build_filters(node):
+async def build_filters(node, warnings=None):
     """
     Build IMR-compatible filter blocks for a single parsed node.
 
@@ -292,6 +292,12 @@ async def build_filters(node):
         for node_flt in node["properties"]:
             ent_property = node_flt["name"]
             ent_property_imr = await search_osm_tag(ent_property)
+            if not ent_property_imr or not ent_property_imr[0].get("imr"):
+                # No tags for the property: it is left out and the user is told, as for an
+                # object (INF5); it raised an IndexError, retried 10 times.
+                if warnings is not None:
+                    warnings.append(property_dropped_warning(node_name, ent_property))
+                continue
             imr_block = ent_property_imr[0]["imr"][0]
             # An AND bundle stays AND: all its tags must hold (it was rewrapped as OR, NLP21).
             if "or" in imr_block:
@@ -474,6 +480,13 @@ def unique_names(nodes):
     return nodes
 
 
+def property_dropped_warning(object_name, name):
+    """What the user is told about a property left out of the search."""
+    return {"type": "propertyDropped", "object": object_name, "name": name,
+            "message": f'No OpenStreetMap tags were found for "{name}", so the search for '
+                       f'"{display_name_of(object_name)}" does not use it.'}
+
+
 def dropped_warning(name, relations):
     """What the user is told about an object left out of the search (INF5)."""
     what = f'"{name}"' if name else "an object without a name"
@@ -520,6 +533,7 @@ async def adopt_generation(parsed_result):
         raise AdoptFuncError("Parsed result is None or empty - YAML parsing likely failed. Check model output and YAML format.")
     display = []
     dropped = []  # (id, name) of the objects left out of the search
+    property_warnings = []  # properties left out because no tags were found for them
     try:
         if "area" not in parsed_result:
             parsed_result["area"] = {"type": "bbox"}
@@ -543,7 +557,7 @@ async def adopt_generation(parsed_result):
                     dropped.append((node.get("id"), None))
                     continue
             display_name = display_name_of(node["name"])
-            node_filters = await build_filters(node)
+            node_filters = await build_filters(node, property_warnings)
 
             if node_filters:
                 # Only objects that are searched are listed (a dropped one was listed too, NLP28).
@@ -602,5 +616,6 @@ async def adopt_generation(parsed_result):
         raise AdoptFuncError(f"Error in Adopt Generation: {e}")
 
     warnings = [dropped_warning(name, relations_dropped.get(node_id, 0)) for node_id, name in dropped]
+    warnings += property_warnings
     all_result = {"imr": parsed_result, "display": display, "warnings": warnings}
     return all_result

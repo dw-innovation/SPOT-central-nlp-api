@@ -179,3 +179,16 @@ def test_the_display_list_has_only_searched_objects():
         {"id": 0, "name": "cafe", "type": "nwr"}, {"id": 1, "name": "zorblax", "type": "nwr"}]})
     assert [d["name"] for d in result["display"]] == ["cafe"]
     assert [w["name"] for w in result["warnings"]] == ["zorblax"]
+
+
+# INF5, properties: a property the tag search finds nothing for raised an IndexError and the
+# request was retried 10 times. It is left out, and the answer says so.
+
+def test_a_property_without_tags_is_left_out_with_a_warning():
+    result = run({"area": {"type": "bbox"}, "entities": [{"id": 0, "name": "cafe", "type": "nwr", "properties": [
+        {"name": "zorblax rating", "operator": ">", "value": "3"}, {"name": "cuisine", "operator": "=", "value": "thai"}]}]})
+    node = result["imr"]["nodes"][0]
+    assert node["filters"] == [{"and": [CAFE[0], {"key": "cuisine", "operator": "=", "value": "thai"}]}]
+    assert result["warnings"] == [{"type": "propertyDropped", "object": "cafe", "name": "zorblax rating",
+                                   "message": 'No OpenStreetMap tags were found for "zorblax rating", '
+                                              'so the search for "cafes" does not use it.'}]
