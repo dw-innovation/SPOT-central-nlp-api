@@ -16,6 +16,10 @@ well. The answer is read once, with one repair, and never guessed at:
   "&Co" as nothing, "Café: Bar" not at all, and ``operator: >`` as a folded text block. When
   the quoted text does not read, the text as written is tried. The old repair called itself
   about 970 times on a check that was always true and could cut values at ``:`` or ``#``.
+- On those lines a YAML comment after the value is left out when it is clearly one: ``#`` after
+  two spaces or a tab (``5  # metres``), after a quoted value (``'Bar'  # x``), or after one
+  space where the value before it is a number with its unit (``5 m # about``) or the field is
+  ``operator``, ``type`` or ``spatial_term``. A name such as "Bar # 1" stays whole.
 
 A text that still does not read raises ModelOutputError (a ValueError) with the reason.
 """
@@ -80,6 +84,48 @@ def _quote(value: str) -> str:
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+_COMMENT = re.compile(r"(?:[ ]{2,}|\t)#")
+_AFTER_QUOTE = re.compile(r"^\s+#")
+# a number with its unit or sign: 5, 5 m, 1,5 km, >= 3, 100 metres.
+_NUMBER_VALUE = re.compile(r"^[<>=~]*\s*[+-]?\d[\d.,]*\s*[^\W\d_]*\.?$")
+_WORD_FIELDS = ("operator", "type", "spatial_term")  # never hold a "#"
+
+
+def _closing_quote(value: str):
+    """The index of the quote that closes the quoted text `value` starts with, else None."""
+    quote = value[0]
+    index = 1
+    while index < len(value):
+        char = value[index]
+        if quote == '"' and char == "\\":
+            index += 2
+            continue
+        if char == quote:
+            if quote == "'" and value[index + 1:index + 2] == "'":
+                index += 2  # '' is an apostrophe inside single quotes
+                continue
+            return index
+        index += 1
+    return None
+
+
+def without_comment(key: str, value: str) -> str:
+    """The value without a YAML comment after it, when it is clearly a comment."""
+    if value[:1] in ("'", '"'):
+        end = _closing_quote(value)
+        if end is not None and _AFTER_QUOTE.match(value[end + 1:]):
+            return value[:end + 1]
+        return value
+    match = _COMMENT.search(value)
+    if match:
+        return value[:match.start()].rstrip()
+    if " #" in value:
+        before = value[:value.index(" #")].rstrip()
+        if before and (key in _WORD_FIELDS or _NUMBER_VALUE.match(before)):
+            return before
+    return value
+
+
 def quote_risky_values(text: str) -> str:
     """Quote the values of name/value/spatial_term/operator/type lines YAML cannot read plain."""
     fixed = []
@@ -87,10 +133,12 @@ def quote_risky_values(text: str) -> str:
         match = _FIELD_LINE.match(line)
         if match:
             head, key, colon, value = match.groups()
+            value = without_comment(key, value)
             already = len(value) >= 2 and value[0] == value[-1] and value[0] in "'\""
             if not already and (": " in value or " #" in value or value.startswith(_YAML_SIGNS)
                                 or value.endswith(":")):
-                line = f"{head}{key}{colon}{_quote(value)}"
+                value = _quote(value)
+            line = f"{head}{key}{colon}{value}"
         fixed.append(line)
     return "\n".join(fixed)
 

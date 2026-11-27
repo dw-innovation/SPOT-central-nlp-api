@@ -126,3 +126,20 @@ def test_a_null_operator_is_no_operator():
     for written in ("null", "Null", "''"):
         text = ANSWER.replace("operator: '~'", f"operator: {written}")
         assert prop(parse_model_output(text))["operator"] is None
+
+
+# M3 review, parser edge cases (session 18c)
+
+@pytest.mark.parametrize("written, read", [("5  # metres", "5"), ("5\t# metres", "5"), ("5 # metres", "5"),
+                                           ("1,5 km # about", "1,5 km"), ("'Bar'  # a name", "Bar"),
+                                           ('"Bar # 1"  # a name', "Bar # 1"), ("Bar # 1", "Bar # 1"),
+                                           ("Bar  # 1", "Bar")])
+def test_a_comment_after_a_value_is_left_out(written, read):
+    text = ANSWER.replace("value: 24:7", f"value: {written}")
+    assert prop(parse_model_output(text))["value"] == read
+
+
+def test_a_comment_after_an_operator_or_name_is_left_out():
+    text = ANSWER.replace("operator: '~'", "operator: > # greater").replace("name: cafe", "name: cafe  # coffee")
+    result = parse_model_output(text)
+    assert prop(result)["operator"] == ">" and result["entities"][0]["name"] == "cafe"
