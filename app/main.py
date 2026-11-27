@@ -42,7 +42,7 @@ class Response(BaseModel):
     Attributes:
         timestamp (str): Time when the inference was made.
         imr (Dict): The final IMR (intermediate representation) result.
-        inputSentence (str): The input sentence, lowercased.
+        inputSentence (str): The input sentence as the user wrote it.
         status (str): Status of the request (e.g., 'success', 'error').
         rawOutput (object): Raw model output before adaptation.
         modelVersion (str): Identifier for which model was used.
@@ -213,7 +213,8 @@ async def transform_sentence_to_imr(body: RequestBody):
     Raises:
         HTTPException: If all retries are exhausted without a 200 response.
     """
-    sentence = body.sentence.lower()
+    # As the user wrote it: lowercasing lost the case of names and broke the Turkish İ (NLP14).
+    sentence = body.sentence
     environment = body.environment
     model = body.model
     username = body.username
