@@ -76,3 +76,61 @@ def test_the_hub_model_still_answers(service):
     call, *_ = service
     response, sent, logged = call()
     assert response.status_code == 200 and response.json()["imr"]["nodes"][0]["name"] == "cafe"
+
+
+# NLP23 + INF17: every error was a 400, and the frontend records only 5xx, so outages were invisible.
+
+class HubDown(Exception):
+    pass
+
+
+def test_a_hub_outage_is_a_503(service):
+    call, *_ = service
+    response, sent, logged = call(error=HubDown("connection refused"))
+    assert response.status_code == 503
+    assert response.json()["errorType"] == "modelUnavailable"
+    assert response.json()["message"].startswith("modelUnavailable: failed after 2 attempts")
+    assert len(sent) == 2 and logged[-1]["errorType"] == "modelUnavailable"
+
+
+def test_an_unreadable_answer_is_a_502(service):
+    call, *_ = service
+    response, sent, logged = call(answer="I cannot help with that.")
+    assert response.status_code == 502
+    assert response.json()["errorType"] == "modelOutputInvalid"
+
+
+def test_a_tag_search_outage_is_a_503(service):
+    call, main, adopt, monkeypatch = service
+    import httpx
+
+    async def search(word):
+        raise httpx.ConnectError("tag search down")
+
+    monkeypatch.setattr(adopt, "search_osm_tag", search)
+    response, sent, logged = call()
+    assert response.status_code == 503 and response.json()["errorType"] == "tagSearchUnavailable"
+
+
+def test_a_bug_of_the_service_is_a_500(service):
+    call, main, adopt, monkeypatch = service
+
+    async def broken(parsed):
+        raise RuntimeError("invented bug")
+
+    monkeypatch.setattr(main.MODEL_INFERENCES["llmhub"], "adopt", broken)
+    response, sent, logged = call()
+    assert response.status_code == 500 and response.json()["errorType"] == "conversionFailed"
+
+
+def test_http_exceptions_keep_their_status(service):
+    call, main, *_ = service
+    from fastapi import HTTPException
+    from fastapi.testclient import TestClient
+
+    @main.app.get("/invented-forbidden")
+    async def forbidden():
+        raise HTTPException(status_code=403, detail="invented")
+
+    response = TestClient(main.app).get("/invented-forbidden")
+    assert response.status_code == 403 and response.json() == {"message": "invented", "status": "error"}

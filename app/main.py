@@ -3,6 +3,8 @@ import os
 from datetime import datetime
 from typing import Dict, List, Optional
 
+import httpx
+from adopt_generation import AdoptFuncError
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request, Response, status
 from fastapi.encoders import jsonable_encoder
@@ -14,6 +16,7 @@ from llmhub_inference import LLMHubInference
 from loguru import logger
 from pydantic import BaseModel
 from pymongo import MongoClient
+from yaml_parser import ModelOutputError
 
 load_dotenv()
 
@@ -121,12 +124,13 @@ async def http_exception_handler(request: Request, exc: HTTPException):
         exc (HTTPException): The raised HTTP exception.
 
     Returns:
-        JSONResponse: A structured JSON error response with status 400.
+        JSONResponse: A structured JSON error response with the exception's own status (every
+        error used to become a 400, so an outage looked like bad input, NLP23).
     """
     response_model = HTTPErrorResponse(status="error", message=str(exc.detail))
     json_compatible_item_data = jsonable_encoder(response_model)
     return JSONResponse(
-        status_code=400,
+        status_code=exc.status_code,
         content=json_compatible_item_data,
     )
 
@@ -138,6 +142,23 @@ MODEL_INFERENCES = {
 }
 
 MAX_RETRIES = int(os.environ.get("MAX_RETRIES", "10"))
+
+
+def failure_kind(stage: str, error: Exception) -> tuple:
+    """The status and errorType of a request that failed after its retries (NLP23, INF17).
+
+    503 modelUnavailable: the LLM hub did not answer (or not with 200); 503 tagSearchUnavailable:
+    the tag search did not; 502 modelOutputInvalid: the model's answer could not be read or does
+    not describe a search; 500 conversionFailed: anything else, a bug of this service. All four
+    are 5xx, so the frontend records them (it records 5xx only); they all were a 400.
+    """
+    if stage == "model":
+        return status.HTTP_503_SERVICE_UNAVAILABLE, "modelUnavailable"
+    if isinstance(error, httpx.HTTPError):
+        return status.HTTP_503_SERVICE_UNAVAILABLE, "tagSearchUnavailable"
+    if isinstance(error, (ModelOutputError, AdoptFuncError)):
+        return status.HTTP_502_BAD_GATEWAY, "modelOutputInvalid"
+    return status.HTTP_500_INTERNAL_SERVER_ERROR, "conversionFailed"
 
 
 async def log_to_mongodb(document: dict) -> None:
@@ -221,13 +242,16 @@ async def transform_sentence_to_imr(body: RequestBody):
     username = body.username
 
     last_error: Exception | None = None
+    last_stage = "model"
 
     for attempt in range(1, MAX_RETRIES + 1):
+        stage = "model"
         try:
             response = await MODEL_INFERENCES[model].generate(sentence, environment)
 
             if response.status_code == status.HTTP_200_OK:
                 raw_output = MODEL_INFERENCES[model].get_raw_output(response)
+                stage = "convert"
                 adopted_result = await MODEL_INFERENCES[model].adopt(raw_output)
 
                 problem = imr_problem(adopted_result["imr"])
@@ -262,6 +286,7 @@ async def transform_sentence_to_imr(body: RequestBody):
 
         except Exception as e:
             last_error = e
+            last_stage = stage
             wait = 2 ** (attempt - 1)  # 1s, 2s, 4s, 8s, 16s
             logger.warning(
                 f"Endpoint attempt {attempt}/{MAX_RETRIES} failed: {e}. Retrying in {wait}s..."
@@ -269,20 +294,19 @@ async def transform_sentence_to_imr(body: RequestBody):
             if attempt < MAX_RETRIES:
                 await asyncio.sleep(wait)
 
-    logger.error(
-        f"Endpoint failed after {MAX_RETRIES} attempts. Last error: {last_error}"
-    )
+    code, error_type = failure_kind(last_stage, last_error)
+    message = f"{error_type}: failed after {MAX_RETRIES} attempts. Last error: {last_error}"
+    logger.error(message)
     await log_to_mongodb(
         {
             "timestamp": f"{datetime.now():%Y-%m-%d %H:%M:%S%z}",
             "inputSentence": sentence,
             "modelVersion": model,
             "status": "error",
-            "error": str(last_error),
+            "errorType": error_type,
+            "error": message,
             "username": username,
         }
     )
-    raise HTTPException(
-        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-        detail=f"Inference failed after {MAX_RETRIES} attempts. Last error: {last_error}",
-    )
+    return JSONResponse(status_code=code, content={"status": "error", "errorType": error_type,
+                                                   "message": message})

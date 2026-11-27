@@ -101,6 +101,22 @@ repository keeps a byte-identical copy. `tests/test_imr_check.py` fails when the
 from a checkout of the query API next to this one (or from the file `IMR_SCHEMA_SOURCE` names),
 and skips when neither is there.
 
+## ❗ Errors
+
+Every error answer is `{"status": "error", "errorType": ..., "message": ...}` with a status that
+says whose fault it is (all of them used to be a 400):
+
+| Status | `errorType` | When |
+|--------|-------------|------|
+| 400 | `unknownModel` | `model` is not one this service has (`llmhub`); not retried |
+| 422 | `imrInvalid` | the final IMR does not fit the IMR schema; not retried |
+| 502 | `modelOutputInvalid` | after the retries: the model's answer could not be read or describes no search |
+| 503 | `modelUnavailable` | after the retries: the LLM hub did not answer |
+| 503 | `tagSearchUnavailable` | after the retries: the tag search did not answer |
+| 500 | `conversionFailed` | after the retries: anything else (a bug of this service) |
+
+The message starts with the `errorType`. Every failure is logged to MongoDB with `status: error`.
+
 An object the tag search finds no OSM tags for is left out of the search together with its
 relations, so the rest still runs. The answer then has `warnings`, one per object left out:
 `{"type": "objectDropped", "name": ..., "relationsDropped": ..., "message": ...}`; the frontend
