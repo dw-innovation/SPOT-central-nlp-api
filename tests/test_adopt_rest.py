@@ -111,3 +111,33 @@ def test_same_names_pass_the_query_apis_check():
     imr = run(answer)["imr"]
     assert check.imr_problem(imr) is None
     assert len({n["name"].lower() for n in imr["nodes"]}) == 2
+
+
+# NLP21: an AND bundle was rewrapped as OR, so one of its tags was enough.
+
+ACCESSIBLE_TOILET = [{"and": [{"key": "toilets:wheelchair", "operator": "=", "value": "yes"},
+                              {"key": "toilets", "operator": "=", "value": "yes"}]}]
+HEIGHT_AND = [{"and": [{"key": "building", "operator": "=", "value": "***any***"},
+                       {"key": "height", "operator": "=", "value": "***numeric***"}]}]
+
+
+@pytest.fixture
+def and_bundles(monkeypatch):
+    INDEX["accessible toilet"] = ACCESSIBLE_TOILET
+    INDEX["building height"] = HEIGHT_AND
+    yield
+    del INDEX["accessible toilet"], INDEX["building height"]
+
+
+def test_an_and_bundle_without_a_value_stays_and(and_bundles):
+    node = {"id": 0, "name": "cafe", "type": "nwr", "properties": [{"name": "accessible toilet"}]}
+    built = asyncio.run(adopt.build_filters(node))
+    assert built[0]["and"][1] == {"and": ACCESSIBLE_TOILET[0]["and"]}
+
+
+def test_an_and_bundle_with_a_value_stays_and(and_bundles):
+    node = {"id": 0, "name": "building", "type": "nwr",
+            "properties": [{"name": "building height", "operator": ">", "value": "20 m"}]}
+    built = asyncio.run(adopt.build_filters(node))
+    assert built[0]["and"][1] == {"and": [HEIGHT_AND[0]["and"][0],
+                                          {"key": "height", "operator": ">", "value": "20 m"}]}

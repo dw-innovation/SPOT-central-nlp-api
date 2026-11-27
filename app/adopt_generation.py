@@ -179,6 +179,16 @@ def filled(item, operator, value):
     return new_item
 
 
+def waits_for_value(item):
+    """Whether a tag filter waits for the model's value (***example*** or ***numeric***)."""
+    return isinstance(item, dict) and str(item.get("value", "")).lower() in VALUE_PLACEHOLDERS
+
+
+def takes_value_test(items):
+    """Which leaves of a bundle take the model's value: those waiting for one, else ***any***."""
+    return waits_for_value if any(waits_for_value(item) for item in items) else is_placeholder
+
+
 def without_placeholder(item):
     """A tag filter whose placeholder value is replaced by ***any*** (the tag is present)."""
     if isinstance(item, dict) and str(item.get("value", "")).lower() in VALUE_PLACEHOLDERS:
@@ -272,9 +282,12 @@ async def build_filters(node):
             ent_property = node_flt["name"]
             ent_property_imr = await search_osm_tag(ent_property)
             imr_block = ent_property_imr[0]["imr"][0]
+            # An AND bundle stays AND: all its tags must hold (it was rewrapped as OR, NLP21).
             if "or" in imr_block:
+                logic = "or"
                 ent_property_imr = imr_block["or"]
             elif "and" in imr_block:
+                logic = "and"
                 ent_property_imr = imr_block["and"]
             else:
                 raise ValueError(
@@ -303,9 +316,12 @@ async def build_filters(node):
                         color_values = await colour_values(new_ent_value)
                     else:
                         color_values = [new_ent_value]
+                    # When the bundle waits for a value (***example***, ***numeric***), a
+                    # "tag present" leaf (***any***) next to it stays as it is.
+                    takes_value = takes_value_test(ent_property_imr)
                     for number, color_value in enumerate(color_values):
                         for item in ent_property_imr:
-                            if is_placeholder(item):
+                            if takes_value(item):
                                 new_ent_property_imr.append(
                                     filled(item, new_ent_operator, color_value)
                                 )
@@ -313,16 +329,17 @@ async def build_filters(node):
                                 # a fixed tag of the bundle, kept once as it is (NLP4)
                                 new_ent_property_imr.append(item)
 
-                    new_ent_property_imr = {"or": new_ent_property_imr}
+                    # several colour values are alternatives, whatever the bundle's logic
+                    new_ent_property_imr = {"or" if len(color_values) > 1 else logic: new_ent_property_imr}
                     ent_property_imr = new_ent_property_imr
                 else:
-                    new_ent_property_imr = {"or": ent_property_imr}
+                    new_ent_property_imr = {logic: ent_property_imr}
                     ent_property_imr = new_ent_property_imr
             else:
                 # No value: the property means "has this tag". A placeholder left in the
                 # filter would be searched as the literal text "***example***" and match
                 # nothing (NLP2), so it becomes ***any***, the query API's "tag present".
-                ent_property_imr = {"or": [without_placeholder(item) for item in ent_property_imr]}
+                ent_property_imr = {logic: [without_placeholder(item) for item in ent_property_imr]}
 
             node_flts.append(ent_property_imr)
 
