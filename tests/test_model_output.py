@@ -113,3 +113,9 @@ def test_the_old_name_still_works():
 def test_an_unquoted_comparison_operator_is_kept():
     text = ANSWER.replace("operator: '~'", "operator: >")
     assert prop(parse_model_output(text))["operator"] == ">"
+
+
+def test_control_characters_are_removed():
+    # seen on the official benchmark: an answer ending in a NUL character
+    assert parse_model_output(ANSWER + "\x00")["area"]["value"] == "Bonn"
+    assert parse_model_output(ANSWER.replace("Bonn", "Bo\x07nn"))["area"]["value"] == "Bonn"

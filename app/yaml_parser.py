@@ -3,7 +3,8 @@
 The model answers with the YAML the prompt shows (`data/prompt.txt`); a JSON object is read as
 well. The answer is read once, with one repair, and never guessed at:
 
-- Code fences, a leading ``yaml``/``json`` word, ``</s>`` and text before the first key are removed.
+- Code fences, a leading ``yaml``/``json`` word, ``</s>``, control characters and text before the first
+  key are removed.
 - Every YAML scalar is read as text: the YAML 1.1 type guessing of `yaml.safe_load` turned
   ``on`` into True, ``NO`` into False, ``010`` into 8 and ``24:7`` into 1447. Only the fields
   that are numbers in the IMR become numbers: ``id``, ``source``, ``target`` and ``minPoints``
@@ -31,6 +32,7 @@ _INT = re.compile(r"^[+-]?\d+$")
 _FENCE = re.compile(r"^\s*```[a-zA-Z]*\s*$")
 _FIELD_LINE = re.compile(r"^(\s*(?:-\s+)?)(" + "|".join(QUOTED_FIELDS) + r")(\s*:\s+)(.+?)\s*$")
 _FIRST_KEY = re.compile(r"^\s*(area|entities|relations|filter)\s*:", re.MULTILINE)
+_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")  # YAML refuses them; seen: a trailing NUL
 _YAML_SIGNS = ("&", "*", "@", "%", "!", "|", ">", "`", "'", '"', "{", "[")
 
 
@@ -40,7 +42,7 @@ class ModelOutputError(ValueError):
 
 def strip_wrapping(text: str) -> str:
     """The answer without code fences, end tokens and text before the YAML or JSON."""
-    text = text.replace("</s>", "")
+    text = _CONTROL.sub("", text.replace("</s>", ""))
     lines = [line for line in text.splitlines() if not _FENCE.match(line)]
     text = "\n".join(lines).strip()
     if text.lower().startswith(("yaml\n", "json\n")):
