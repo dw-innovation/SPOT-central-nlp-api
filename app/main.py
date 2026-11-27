@@ -48,11 +48,15 @@ class Response(BaseModel):
         modelVersion (str): Identifier for which model was used.
         error (Optional[str]): Optional error message (only present on error).
         prompt (Optional[str]): Optional prompt sent to the model.
+        warnings (List[Dict]): What the user should be told about the search, e.g. an object
+            left out because no OSM tags were found for it ({"type": "objectDropped", "name",
+            "relationsDropped", "message"}); empty when nothing was left out.
     """
 
     timestamp: str
     imr: Dict
     display: List[Dict]
+    warnings: List[Dict] = []
     inputSentence: str
     rawOutput: object
     status: str
@@ -233,11 +237,15 @@ async def transform_sentence_to_imr(body: RequestBody):
                     )
 
                 logger.info(f"Endpoint attempt {attempt} succeeded.")
+                warnings = adopted_result.get("warnings", [])
+                for warning in warnings:
+                    logger.warning(f"Left out of the search: {warning.get('message')}")
                 model_result = {
                     "timestamp": f"{datetime.now():%Y-%m-%d %H:%M:%S%z}",
                     "inputSentence": sentence,
                     "imr": adopted_result["imr"],
                     "display": adopted_result["display"],
+                    "warnings": warnings,
                     "rawOutput": raw_output,
                     "modelVersion": model,
                     "status": "success",

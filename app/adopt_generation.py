@@ -381,6 +381,18 @@ def cluster_fields(node, relations=None):
     return {"minPoints": as_min_points(min_points), "maxDistance": as_distance(max_distance)}
 
 
+def dropped_warning(name, relations):
+    """What the user is told about an object left out of the search (INF5)."""
+    what = f'"{name}"' if name else "an object without a name"
+    message = f"No OpenStreetMap tags were found for {what}, so it was left out of the search"
+    if relations == 1:
+        message += ", with its relation to another object"
+    elif relations > 1:
+        message += f", with its {relations} relations to other objects"
+    return {"type": "objectDropped", "name": name, "relationsDropped": relations,
+            "message": message + "."}
+
+
 async def adopt_generation(parsed_result):
     """
     Convert a parsed IMR-like structure into the final graph shape used downstream.
@@ -403,7 +415,10 @@ async def adopt_generation(parsed_result):
             }
 
     Returns:
-        dict: The transformed result with 'nodes' and optional 'edges'.
+        dict: {"imr": the transformed result with 'nodes' and optional 'edges', "display": ...,
+               "warnings": one {"type": "objectDropped", "name", "relationsDropped", "message"}
+               per object left out because the tag search found nothing for it; its
+               relations are left out too, so the query API can still run the rest (INF5)}.
 
     Raises:
         AdoptFuncError: Wraps ValueError/IndexError/KeyError/TypeError with context.
@@ -411,6 +426,7 @@ async def adopt_generation(parsed_result):
     if not parsed_result:
         raise AdoptFuncError("Parsed result is None or empty - YAML parsing likely failed. Check model output and YAML format.")
     display = []
+    dropped = []  # (id, name) of the objects left out of the search
     try:
         if "area" not in parsed_result:
             parsed_result["area"] = {"type": "bbox"}
@@ -431,6 +447,7 @@ async def adopt_generation(parsed_result):
                     node["name"] = node["type"]
                 else:
                     print(f"{node} has not the required name field and no type to use as fallback!")
+                    dropped.append((node.get("id"), None))
                     continue
             if not PLURAL_ENGINE.singular_noun(node["name"]):
                 display_name = PLURAL_ENGINE.plural_noun(node["name"])
@@ -473,18 +490,32 @@ async def adopt_generation(parsed_result):
                             "display_name": display_name,
                         }
                     )
+            else:
+                dropped.append((node.get("id"), node["name"]))
 
         parsed_result["nodes"] = processed_nodes
 
-        if "relations" in parsed_result:
-            rels = parsed_result.pop("relations")
+        rels = parsed_result.pop("relations", None)
+        dropped_ids = {node_id for node_id, _ in dropped}
+        relations_dropped = {node_id: 0 for node_id in dropped_ids}
+        if rels is not None:
+            kept_rels = []
             for rel in rels:
+                ends = [end for end in (rel.get("source"), rel.get("target")) if end in dropped_ids]
+                if ends:
+                    # A relation to an object that is left out cannot be searched; the query
+                    # API would reject the whole query (INF5).
+                    for end in set(ends):
+                        relations_dropped[end] += 1
+                    continue
                 if rel.get("type") == "dist":
                     rel["type"] = "distance"
-            parsed_result["edges"] = rels
+                kept_rels.append(rel)
+            parsed_result["edges"] = kept_rels
 
     except (ValueError, IndexError, KeyError, TypeError) as e:
         raise AdoptFuncError(f"Error in Adopt Generation: {e}")
 
-    all_result = {"imr": parsed_result, "display": display}
+    warnings = [dropped_warning(name, relations_dropped.get(node_id, 0)) for node_id, name in dropped]
+    all_result = {"imr": parsed_result, "display": display, "warnings": warnings}
     return all_result

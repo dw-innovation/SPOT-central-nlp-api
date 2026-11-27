@@ -107,6 +107,11 @@ repository keeps a byte-identical copy. `tests/test_imr_check.py` fails when the
 from a checkout of the query API next to this one (or from the file `IMR_SCHEMA_SOURCE` names),
 and skips when neither is there.
 
+An object the tag search finds no OSM tags for is left out of the search together with its
+relations, so the rest still runs. The answer then has `warnings`, one per object left out:
+`{"type": "objectDropped", "name": ..., "relationsDropped": ..., "message": ...}`; the frontend
+shows each `message` to the user. `warnings` is empty when nothing was left out.
+
 ---
 
 ## 🩺 Health Endpoint

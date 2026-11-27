@@ -245,3 +245,115 @@ def test_an_empty_bundle_is_no_bundle(monkeypatch):
 
     monkeypatch.setattr(adopt, "fetch_color_bundles", empty)
     assert colour_leaves("golden")[0]["or"][0]["value"] == "golden"
+
+
+# INF5: an object without a tag match was dropped, its relations kept; the query API then
+# rejected the whole query, and the user was not told.
+
+def two_objects_and_a_lamp():
+    return {"area": {"type": "area", "value": "invented town"}, "entities": [
+        {"id": 0, "name": "cafe", "type": "nwr"},
+        {"id": 1, "name": "pharmacy", "type": "nwr"},
+        {"id": 2, "name": "invented lamp", "type": "nwr"}],
+        "relations": [{"source": 0, "target": 1, "type": "dist", "value": "200 m"},
+                      {"source": 0, "target": 2, "type": "distance", "value": "50 m"},
+                      {"source": 2, "target": 1, "type": "contains"}]}
+
+
+def test_a_dropped_object_takes_its_relations_with_it():
+    result = run(two_objects_and_a_lamp())
+    imr = result["imr"]
+    assert [node["id"] for node in imr["nodes"]] == [0, 1]
+    assert imr["edges"] == [{"source": 0, "target": 1, "type": "distance", "value": "200 m"}]
+
+
+def test_the_user_hears_which_object_was_dropped():
+    warnings = run(two_objects_and_a_lamp())["warnings"]
+    assert len(warnings) == 1
+    warning = warnings[0]
+    assert warning["type"] == "objectDropped" and warning["name"] == "invented lamp"
+    assert warning["relationsDropped"] == 2
+    assert '"invented lamp"' in warning["message"] and "2 relations" in warning["message"]
+
+
+def test_nothing_dropped_no_warning():
+    answer = two_objects_and_a_lamp()
+    answer["entities"].pop()
+    answer["relations"] = answer["relations"][:1]
+    assert run(answer)["warnings"] == []
+
+
+def test_an_object_without_a_name_is_dropped_with_its_relation():
+    answer = two_objects_and_a_lamp()
+    answer["entities"][2] = {"id": 2}
+    result = run(answer)
+    assert len(result["imr"]["edges"]) == 1
+    assert result["warnings"][0]["name"] is None
+    assert "an object without a name" in result["warnings"][0]["message"]
+
+
+def test_the_rest_of_the_query_passes_the_final_check():
+    import importlib
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
+    try:
+        check = importlib.import_module("imr_check")
+        assert check.imr_problem(run(two_objects_and_a_lamp())["imr"]) is None
+    finally:
+        sys.path.pop(0)
+
+
+def test_the_endpoint_sends_the_warnings_on(monkeypatch, tmp_path):
+    import importlib
+    import sys
+    from pathlib import Path
+
+    from fastapi.testclient import TestClient
+
+    app_dir = Path(__file__).resolve().parents[1] / "app"
+    prompt = tmp_path / "prompt.txt"
+    prompt.write_text("invented prompt")
+    for name, value in {"PROMPT_FILE": str(prompt), "LLMHUB_MODEL": "invented-model",
+                        "LLMHUB_ENDPOINT": "http://127.0.0.1:9/v1", "LLMHUB_KEY": "invented-key",
+                        "MONGO_URI": "mongodb://127.0.0.1:9/?serverSelectionTimeoutMS=100",
+                        "MONGO_DB_NAME": "invented", "MONGO_COLLECTION_NAME": "invented",
+                        "MAX_RETRIES": "1"}.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.syspath_prepend(str(app_dir))
+    for name in ("main", "llmhub_inference", "imr_check"):
+        sys.modules.pop(name, None)
+    main = importlib.import_module("main")
+    adopted = run(two_objects_and_a_lamp())
+    logged = []
+
+    class Model:
+        async def generate(self, sentence, environment):
+            class Answer:
+                status_code = 200
+            return Answer()
+
+        def get_raw_output(self, response):
+            return "invented model output"
+
+        async def adopt(self, raw_output):
+            return adopted
+
+    async def log(document):
+        logged.append(document)
+
+    monkeypatch.setattr(main, "log_to_mongodb", log)
+    monkeypatch.setitem(main.MODEL_INFERENCES, "llmhub", Model())
+    try:
+        answer = TestClient(main.app).post("/transform-sentence-to-imr", json={
+            "sentence": "Cafes near a pharmacy and an invented lamp", "model": "llmhub",
+            "username": "test", "environment": "test"})
+    finally:
+        for name in ("main", "llmhub_inference", "imr_check"):
+            sys.modules.pop(name, None)
+    assert answer.status_code == 200
+    assert answer.json()["warnings"] == adopted["warnings"]
+    assert answer.json()["imr"]["edges"] == adopted["imr"]["edges"]
+    assert logged[-1]["warnings"] == adopted["warnings"]
