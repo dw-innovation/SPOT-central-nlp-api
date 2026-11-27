@@ -25,6 +25,30 @@ client = MongoClient(os.getenv("MONGO_URI"))
 db = client[os.getenv("MONGO_DB_NAME")]
 collection = db[os.getenv("MONGO_COLLECTION_NAME")]
 
+# How long request records are kept, in days. Unset (the default) keeps them, as before; set,
+# MongoDB deletes a record that many days after its createdAt (a TTL index). A decision for
+# the team (NLP24): the records hold what users typed.
+RECORD_TTL_DAYS = os.getenv("NLP_RECORD_TTL_DAYS", "").strip()
+
+
+def ensure_record_ttl(target, days: str) -> bool:
+    """Create (or keep) the TTL index on createdAt when days is set; never raises."""
+    if not days:
+        return False
+    try:
+        target.create_index("createdAt", expireAfterSeconds=int(float(days) * 86400),
+                            name="createdAt_ttl")
+        return True
+    except Exception as exc:  # noqa: BLE001 - logging must not stop the service
+        logger.error(f"Could not set the record expiry ({days} days): {exc}")
+        return False
+
+
+@app.on_event("startup")
+async def record_expiry() -> None:
+    if RECORD_TTL_DAYS:
+        await asyncio.to_thread(ensure_record_ttl, collection, RECORD_TTL_DAYS)
+
 origins = ["*"]
 app.add_middleware(
     CORSMiddleware,

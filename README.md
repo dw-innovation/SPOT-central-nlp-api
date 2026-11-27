@@ -40,6 +40,9 @@ their own variables.)
 | `LLMHUB_NO_CACHE` | `1` asks the LLM hub (a LiteLLM proxy) for a fresh answer instead of a cached one; for test runs, off by default. |
 | `PROMPT_FILE` | Optional. Unset, the prompt that ships with the code is used (`data/prompt.txt`, `/app/data/prompt.txt` in the image). Its sha256 is logged at start, shown by `/health` and kept in every log record as `promptSha256`. |
 | `MAX_RETRIES` | Attempts per request, default `10`. |
+| `LOG_FILE` | The debug log file (every model answer), default `llmhub_inference.log`; empty switches it off. |
+| `LOG_ROTATION` / `LOG_RETENTION` | The debug log is cut every `1 day` and kept `14 days` (defaults). |
+| `NLP_RECORD_TTL_DAYS` | Optional. Request records in MongoDB are deleted that many days after `createdAt` (a TTL index). Unset, they are kept, as before; how long is a decision for the team. |
 
 ### 🔍 Tag search
 

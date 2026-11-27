@@ -11,7 +11,13 @@ from loguru import logger
 from pydantic import ValidationError
 from yaml_parser import validate_and_fix_yaml
 
-logger.add(f"{__name__}.log", rotation="500 MB")
+# The debug log holds every model answer. It is cut every day and kept for LOG_RETENTION
+# (default 14 days); it was kept without a limit in files of 500 MB (NLP24). LOG_FILE empty
+# switches the file off.
+LOG_FILE = os.getenv("LOG_FILE", f"{__name__}.log")
+if LOG_FILE:
+    logger.add(LOG_FILE, rotation=os.getenv("LOG_ROTATION", "1 day"),
+               retention=os.getenv("LOG_RETENTION", "14 days"))
 
 load_dotenv()
 
