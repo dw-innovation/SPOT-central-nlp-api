@@ -563,7 +563,8 @@ async def adopt_generation(parsed_result):
         if "filter" in parsed_result:
             parsed_result["entities"] = parsed_result.pop("filter")
 
-        parsed_result["nodes"] = parsed_result.pop("entities")
+        # "entities:" left empty or out: nothing to search, as "entities: []" (NLP17)
+        parsed_result["nodes"] = parsed_result.pop("entities", None) or []
 
         processed_nodes = []
         for node in parsed_result["nodes"]:
