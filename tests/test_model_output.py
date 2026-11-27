@@ -143,3 +143,10 @@ def test_a_comment_after_an_operator_or_name_is_left_out():
     text = ANSWER.replace("operator: '~'", "operator: > # greater").replace("name: cafe", "name: cafe  # coffee")
     result = parse_model_output(text)
     assert prop(result)["operator"] == ">" and result["entities"][0]["name"] == "cafe"
+
+
+@pytest.mark.parametrize("written, read", [("'Ben & Jerry's'", "Ben & Jerry's"), ("'Ben & Jerry''s'", "Ben & Jerry's"),
+                                           ('"The "Best" Bar"', 'The "Best" Bar'), ("'it''s'  # x", "it's")])
+def test_a_quote_inside_a_quoted_value_reads(written, read):
+    text = ANSWER.replace("name: cafe", f"name: {written}")
+    assert parse_model_output(text)["entities"][0]["name"] == read

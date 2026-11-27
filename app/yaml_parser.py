@@ -20,6 +20,8 @@ well. The answer is read once, with one repair, and never guessed at:
   two spaces or a tab (``5  # metres``), after a quoted value (``'Bar'  # x``), or after one
   space where the value before it is a number with its unit (``5 m # about``) or the field is
   ``operator``, ``type`` or ``spatial_term``. A name such as "Bar # 1" stays whole.
+- A value in single quotes that holds an apostrophe (``'Ben & Jerry's'``), or in double quotes
+  that holds a double quote, is quoted again, the outer quotes taken off; it did not read.
 
 A text that still does not read raises ModelOutputError (a ValueError) with the reason.
 """
@@ -126,6 +128,16 @@ def without_comment(key: str, value: str) -> str:
     return value
 
 
+def _inner_quote_problem(value: str) -> bool:
+    """A value in quotes that holds its own kind of quote unescaped ('Ben & Jerry's')."""
+    if len(value) < 2 or value[0] != value[-1] or value[0] not in "'\"":
+        return False
+    inner = value[1:-1]
+    if value[0] == "'":
+        return "'" in inner.replace("''", "")
+    return re.search(r'(?<!\\)"', inner) is not None
+
+
 def quote_risky_values(text: str) -> str:
     """Quote the values of name/value/spatial_term/operator/type lines YAML cannot read plain."""
     fixed = []
@@ -135,8 +147,10 @@ def quote_risky_values(text: str) -> str:
             head, key, colon, value = match.groups()
             value = without_comment(key, value)
             already = len(value) >= 2 and value[0] == value[-1] and value[0] in "'\""
-            if not already and (": " in value or " #" in value or value.startswith(_YAML_SIGNS)
-                                or value.endswith(":")):
+            if _inner_quote_problem(value):
+                value = _quote(value[1:-1])
+            elif not already and (": " in value or " #" in value or value.startswith(_YAML_SIGNS)
+                                  or value.endswith(":")):
                 value = _quote(value)
             line = f"{head}{key}{colon}{value}"
         fixed.append(line)
