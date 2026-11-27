@@ -1,0 +1,140 @@
+"""The critical bugs of adopt_generation (session 8 of the Lodestar plan), with an invented tag search.
+
+NLP1 cluster keys, NLP2 a property without an operator, NLP4 a bundle's fixed value, NLP3 an unknown
+colour, INF5 a dropped object keeps its relations. No service is called: `search_osm_tag` and
+`fetch_color_bundles` are replaced by the invented index below.
+"""
+
+import asyncio
+import copy
+
+import pytest
+
+from app import adopt_generation as adopt
+
+PHARMACY = [{"or": [{"key": "amenity", "operator": "=", "value": "pharmacy"}]}]
+BENCH = [{"or": [{"key": "amenity", "operator": "=", "value": "bench"}]}]
+CAFE = [{"or": [{"key": "amenity", "operator": "=", "value": "cafe"}]}]
+INDEX = {
+    "pharmacy": PHARMACY,
+    "bench": BENCH,
+    "cafe": CAFE,
+    "restaurant": [{"or": [{"key": "amenity", "operator": "=", "value": "restaurant"}]}],
+    "building": [{"or": [{"key": "building", "operator": "=", "value": "***any***"}]}],
+    "cuisine": [{"or": [{"key": "cuisine", "operator": "=", "value": "***example***"}]}],
+    "height": [{"or": [{"key": "height", "operator": "=", "value": "***numeric***"}]}],
+    "roof color": [{"or": [{"key": "roof:colour", "operator": "=", "value": "***example***"}]}],
+    "roof shape": [{"or": [{"key": "roof:shape", "operator": "=", "value": "***ANY***"}]}],
+    "wi-fi zone": [{"or": [{"key": "internet_access", "operator": "=", "value": "wlan"}]}],
+    "outdoor seating": [{"or": [{"key": "leisure", "operator": "=", "value": "outdoor_seating"},
+                                {"key": "outdoor_seating", "operator": "=", "value": "yes"}]}],
+    "name": [{"or": [{"key": "name", "operator": "~", "value": "***example***"},
+                     {"key": "brand", "operator": "~", "value": "***example***"}]}],
+    "color": [{"or": [{"key": "colour", "operator": "=", "value": "***example***"},
+                      {"key": "building:colour", "operator": "=", "value": "***example***"}]}],
+    "drinking water": [{"or": [{"key": "amenity", "operator": "=", "value": "drinking_water"},
+                               {"key": "drinking_water", "operator": "=", "value": "***example***"}]}],
+}
+COLOURS = {"brown": ["brown", "tan"], "red": ["red", "#ff0000"]}
+
+
+@pytest.fixture(autouse=True)
+def invented_services(monkeypatch):
+    async def search(word):
+        return [{"imr": copy.deepcopy(INDEX[word])}] if word in INDEX else []
+
+    async def colour(word):
+        return {"name": word, "color_values": COLOURS[word]} if word in COLOURS else None
+
+    monkeypatch.setattr(adopt, "search_osm_tag", search)
+    monkeypatch.setattr(adopt, "fetch_color_bundles", colour)
+
+
+def run(parsed):
+    return asyncio.run(adopt.adopt_generation(copy.deepcopy(parsed)))
+
+
+def filters(node):
+    return asyncio.run(adopt.build_filters(copy.deepcopy(node)))
+
+
+def leaves(block):
+    """The property leaf filters of a node built with properties: [{"and": [bundle, *props]}]."""
+    return block[0]["and"][1:]
+
+
+# NLP1: the prompt writes minPoints / maxDistance, the code read minpoints / maxdistance.
+
+def cluster_answer(**fields):
+    return {"area": {"type": "area", "value": "invented town"},
+            "entities": [{"id": 0, "name": "pharmacy", "type": "cluster", **fields}]}
+
+
+def test_a_cluster_in_the_prompts_spelling_stays_a_cluster():
+    node = run(cluster_answer(minPoints=3, maxDistance="200 m"))["imr"]["nodes"][0]
+    assert node["type"] == "cluster"
+    assert node["minPoints"] == 3 and node["maxDistance"] == "200 m"
+    assert node["filters"] == [{"or": PHARMACY[0]["or"]}]
+
+
+def test_the_lowercase_spelling_still_works():
+    node = run(cluster_answer(minpoints=4, maxdistance="1 km"))["imr"]["nodes"][0]
+    assert (node["type"], node["minPoints"], node["maxDistance"]) == ("cluster", 4, "1 km")
+
+
+@pytest.mark.parametrize("given,expected", [
+    ("3", 3), (3.0, 3), ("three", 3), ("a few", 3), ("several", 3), (" 5 ", 5), ("2.0", 2),
+])
+def test_min_points_becomes_a_whole_number(given, expected):
+    node = run(cluster_answer(minPoints=given, maxDistance="50 m"))["imr"]["nodes"][0]
+    assert node["minPoints"] == expected and isinstance(node["minPoints"], int)
+
+
+def test_a_count_that_is_no_number_is_left_for_the_final_check():
+    node = run(cluster_answer(minPoints="many", maxDistance="50 m"))["imr"]["nodes"][0]
+    assert node["minPoints"] == "many"
+
+
+@pytest.mark.parametrize("given,expected", [(50, "50 m"), (1.5, "1.5 m"), ("120", "120 m"),
+                                            ("0.3 km", "0.3 km")])
+def test_max_distance_is_a_string_with_a_unit(given, expected):
+    node = run(cluster_answer(minPoints=2, maxDistance=given))["imr"]["nodes"][0]
+    assert node["maxDistance"] == expected
+
+
+def test_type_cluster_without_values_takes_the_prompts_defaults():
+    node = run(cluster_answer())["imr"]["nodes"][0]
+    assert (node["type"], node["minPoints"], node["maxDistance"]) == ("cluster", 2, "100 m")
+
+
+def test_a_cluster_without_spacing_takes_its_relations_distance():
+    answer = cluster_answer(minPoints=3)
+    answer["entities"].append({"id": 1, "name": "cafe", "type": "nwr"})
+    answer["relations"] = [{"source": 0, "target": 1, "type": "distance", "value": "300 m"}]
+    imr = run(answer)["imr"]
+    assert imr["nodes"][0]["maxDistance"] == "300 m"
+    assert imr["edges"] == answer["relations"]
+
+
+def test_count_without_type_is_a_cluster_and_a_plain_node_stays_plain():
+    answer = {"area": {"type": "bbox"}, "entities": [
+        {"id": 0, "name": "bench", "type": "nwr", "minPoints": 3, "maxDistance": "30 m"},
+        {"id": 1, "name": "cafe", "type": "nwr", "maxDistance": "30 m"}]}
+    nodes = run(answer)["imr"]["nodes"]
+    assert nodes[0]["type"] == "cluster" and nodes[0]["minPoints"] == 3
+    assert nodes[1]["type"] == "nwr" and "minPoints" not in nodes[1]
+
+
+def test_the_cluster_passes_the_final_imr_check():
+    import importlib
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
+    try:
+        check = importlib.import_module("imr_check")
+        for given in ("3", 3.0, "three"):
+            imr = run(cluster_answer(minPoints=given, maxDistance=200))["imr"]
+            assert check.imr_problem(imr) is None, given
+    finally:
+        sys.path.pop(0)

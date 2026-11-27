@@ -252,6 +252,89 @@ async def build_filters(node):
     return processed_filters
 
 
+NUMBER_WORDS = {
+    "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8,
+    "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "fifteen": 15, "twenty": 20,
+    "a couple": 2, "couple": 2, "a pair": 2, "pair": 2, "a few": 3, "few": 3, "several": 3,
+}
+DEFAULT_MIN_POINTS = 2  # as the frontend's chat conversion (chatQuery.server.ts)
+DEFAULT_CLUSTER_DISTANCE = "100 m"  # the prompt's rule when no spacing is given
+
+
+def first_of(node, *keys):
+    """The value of the first key the node has, else None (the model writes either spelling)."""
+    for key in keys:
+        if key in node and node[key] is not None:
+            return node[key]
+    return None
+
+
+def as_min_points(value):
+    """minPoints as the whole number the IMR schema asks for: 3, 3.0, "3" and "three" are 3.
+
+    Anything else is returned unchanged, so the final IMR check names it.
+    """
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text.isdigit():
+            return int(text)
+        try:
+            number = float(text)
+        except ValueError:
+            return NUMBER_WORDS.get(text, value)
+        return int(number) if number.is_integer() else value
+    return value
+
+
+def as_distance(value):
+    """maxDistance as a string with a unit: a bare number is metres, as the query API reads it."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return f"{value:g} m"
+    if isinstance(value, str) and value.strip():
+        text = value.strip()
+        try:
+            return f"{float(text):g} m"
+        except ValueError:
+            return text
+    return value
+
+
+def cluster_fields(node, relations=None):
+    """minPoints and maxDistance of a cluster node, or None for a plain (nwr) node (NLP1).
+
+    The prompt writes `minPoints` and `maxDistance`; the code used to read only `minpoints`
+    and `maxdistance`, so every cluster became a plain search. Both spellings are read, and
+    `type: cluster` is honoured. Missing values follow the prompt's rules: the spacing is the
+    distance of a relation of the cluster, else 100 m; the count is 2.
+    """
+    min_points = first_of(node, "minPoints", "minpoints", "min_points", "minPts")
+    max_distance = first_of(node, "maxDistance", "maxdistance", "max_distance")
+    if node.get("type") != "cluster" and min_points is None:
+        return None
+    if max_distance is None or (isinstance(max_distance, str) and not max_distance.strip()):
+        max_distance = next(
+            (
+                rel["value"]
+                for rel in relations or []
+                if isinstance(rel, dict)
+                and node.get("id") in (rel.get("source"), rel.get("target"))
+                and rel.get("value") not in (None, "")
+            ),
+            DEFAULT_CLUSTER_DISTANCE,
+        )
+    if min_points is None:
+        min_points = DEFAULT_MIN_POINTS
+    return {"minPoints": as_min_points(min_points), "maxDistance": as_distance(max_distance)}
+
+
 async def adopt_generation(parsed_result):
     """
     Convert a parsed IMR-like structure into the final graph shape used downstream.
@@ -261,7 +344,8 @@ async def adopt_generation(parsed_result):
         - Rename top-level 'entities' to 'nodes', and enrich each node with:
             * filters built by `build_filters`
             * pluralized `display_name` (unless already plural or brand-prefixed)
-            * node type: 'nwr' or 'cluster' if `minpoints` is provided
+            * node type: 'cluster' when the node says `type: cluster` or gives
+              `minPoints` (either spelling, see `cluster_fields`), else 'nwr'
         - Convert 'relations' to 'edges', normalizing type 'dist' -> 'distance'.
 
     Args:
@@ -320,13 +404,14 @@ async def adopt_generation(parsed_result):
             node_filters = await build_filters(node)
 
             if node_filters:
-                if "minpoints" in node:
+                cluster = cluster_fields(node, parsed_result.get("relations"))
+                if cluster is not None:
                     processed_nodes.append(
                         {
                             "id": node["id"],
                             "type": "cluster",
-                            "maxDistance": node["maxdistance"],
-                            "minPoints": node["minpoints"],
+                            "maxDistance": cluster["maxDistance"],
+                            "minPoints": cluster["minPoints"],
                             "filters": node_filters,
                             "name": node["name"],
                             "display_name": display_name,
