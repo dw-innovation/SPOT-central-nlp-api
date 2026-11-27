@@ -119,3 +119,10 @@ def test_control_characters_are_removed():
     # seen on the official benchmark: an answer ending in a NUL character
     assert parse_model_output(ANSWER + "\x00")["area"]["value"] == "Bonn"
     assert parse_model_output(ANSWER.replace("Bonn", "Bo\x07nn"))["area"]["value"] == "Bonn"
+
+
+def test_a_null_operator_is_no_operator():
+    # read as the text "null" it reached the IMR as an operator and failed the final check
+    for written in ("null", "Null", "''"):
+        text = ANSWER.replace("operator: '~'", f"operator: {written}")
+        assert prop(parse_model_output(text))["operator"] is None

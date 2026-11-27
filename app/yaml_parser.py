@@ -62,7 +62,7 @@ def _typed(value, key=None):
     if isinstance(value, list):
         return [_typed(v) for v in value]
     if isinstance(value, str):
-        if value in NULL_WORDS and key != "operator":
+        if value in NULL_WORDS:
             return None
         if key in INT_FIELDS and _INT.match(value.strip()):
             return int(value)
