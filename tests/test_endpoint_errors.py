@@ -204,3 +204,11 @@ def test_records_carry_the_callers_request_id(service):
                 headers={"X-Request-ID": "req-87654321"})
     client.post("/transform-sentence-to-imr", json=body, headers={"X-Request-ID": "bad id!"})
     assert [record["requestId"] for record in logged] == ["req-12345678", "req-87654321", None]
+
+
+def test_an_empty_name_is_a_502(service):
+    # M3 review: `name:` left empty was an AttributeError, a 500 that blamed the service
+    call, *_ = service
+    response, sent, logged = call(answer=GOOD_ANSWER.replace("name: cafe", "name:"))
+    assert response.status_code == 502 and response.json()["errorType"] == "modelOutputInvalid"
+    assert "empty name" in response.json()["message"]

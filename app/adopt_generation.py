@@ -616,7 +616,11 @@ async def adopt_generation(parsed_result):
         # "entities:" left empty or out: nothing to search, as "entities: []" (NLP17)
         parsed_result["nodes"] = parsed_result.pop("entities", None) or []
 
-        for node in parsed_result["nodes"]:
+        for position, node in enumerate(parsed_result["nodes"]):
+            if "name" in node and not (isinstance(node["name"], str) and node["name"].strip()):
+                # "name:" left empty (None) or not a text: the model's fault, a 502 like an
+                # unreadable answer; it was an AttributeError, a 500 (M3 review).
+                raise AdoptFuncError(f"object {node.get('id', position)} has an empty name")
             if "name" not in node and "type" in node:
                 node["name"] = node["type"]
         searched = [node for node in parsed_result["nodes"] if "name" in node]

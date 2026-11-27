@@ -373,3 +373,11 @@ def test_a_count_in_words_is_read(given, expected):
 @pytest.mark.parametrize("given", ["between 3 and 5", "3-5", "at least many"])
 def test_a_count_that_is_no_single_number_is_still_left_for_the_final_check(given):
     assert run(cluster_answer(minPoints=given, maxDistance="50 m"))["imr"]["nodes"][0]["minPoints"] == given
+
+
+@pytest.mark.parametrize("name", [None, "", "   ", 5])
+def test_an_empty_name_is_the_models_fault(name):
+    answer = two_objects_and_a_lamp()
+    answer["entities"][1]["name"] = name
+    with pytest.raises(adopt.AdoptFuncError, match="empty name"):
+        run(answer)
