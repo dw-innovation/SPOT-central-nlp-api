@@ -1,6 +1,7 @@
 import hashlib
 import os
 from dataclasses import dataclass
+from pathlib import Path
 
 from adopt_generation import adopt_generation
 from dotenv import load_dotenv
@@ -36,11 +37,29 @@ llm = ChatOpenAI(
     extra_body=hub_extra_body(),
 )
 
-PROMPT_FILE = os.environ.get("PROMPT_FILE", "prompt.txt")
+APP_DIR = Path(__file__).resolve().parent
+# The prompt that ships with the code: /app/data/prompt.txt in the image (app/ is copied to /app,
+# data/ to /app/data), data/prompt.txt next to app/ in a checkout. The old default "prompt.txt"
+# (relative to the working directory) existed in neither place (NLP19).
+DEFAULT_PROMPT_FILES = (APP_DIR / "data" / "prompt.txt", APP_DIR.parent / "data" / "prompt.txt")
 
-with open(PROMPT_FILE, "r") as f:
-    SYSTEM_PROMPT = f.read()
+
+def prompt_file() -> Path:
+    """PROMPT_FILE when set, else the prompt that ships with the code."""
+    configured = os.environ.get("PROMPT_FILE", "").strip()
+    if configured:
+        return Path(configured)
+    for candidate in DEFAULT_PROMPT_FILES:
+        if candidate.exists():
+            return candidate
+    raise FileNotFoundError(f"no prompt: set PROMPT_FILE or add one of {[str(p) for p in DEFAULT_PROMPT_FILES]}")
+
+
+PROMPT_FILE = prompt_file()
+SYSTEM_PROMPT = PROMPT_FILE.read_text(encoding="utf-8")
 PROMPT_SHA256 = hashlib.sha256(SYSTEM_PROMPT.encode("utf-8")).hexdigest()
+# Which prompt answers is visible in the log at start, in /health and in every log record (INF6).
+logger.info(f"System prompt {PROMPT_FILE} sha256 {PROMPT_SHA256}")
 
 
 @dataclass

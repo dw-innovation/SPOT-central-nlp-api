@@ -27,42 +27,26 @@ docker run -p 80:8080 --env-file .env spot_central_api:latest
 
 ## ⚙️ Environment Variables
 
-Below are the most relevant environment variables used in this module. For full configuration, see `.env.example`.
+What this service reads; `.env.example` has them all. (The query API and the tag search have
+their own variables.)
 
-### 🔄 Runtime / OSM Database
-
-| Variable | Description |
-|----------|-------------|
-| `DATABASE_NAME` | Name of the OSM database (used by downstream query engine). |
-| `TABLE_VIEW` | Target table/view within the OSM DB. |
-| `DATABASE_USER` | Username for the OSM DB. |
-| `DATABASE_PASSWORD` | **Secret**: Password for OSM DB. |
-| `DATABASE_HOST` | Hostname of the OSM DB server. |
-| `DATABASE_PORT` | Port for the DB connection. |
-| `MAX_AREA` | Max allowed search area. |
-| `TIMEOUT` | Max response time for downstream query. |
-| `JWT_SECRET` | **Secret**: Used for authentication. |
-
-### 🔍 OSM Tag Search (Elasticsearch)
+### 🤖 LLM hub and prompt
 
 | Variable | Description |
 |----------|-------------|
-| `OSM_KG` | Path or endpoint for the OSM knowledge graph. |
-| `SEARCH_ENGINE_HOST` | Host URL of the Elasticsearch instance. |
-| `SEARCH_ENGINE_INDEX` | Index name used for tag bundle search. |
-| `SENT_TRANSFORMER` | Sentence transformer model used for semantic search. |
-| `MANUAL_MAPPING` | Path to static mapping file for OSM bundles. |
-| `SEARCH_CONFIDENCE` | Threshold for semantic search match. |
-| `COLOR_MAPPING` | Path to color bundle mapping definitions. |
-
-### 🤖 LLM & Orchestration
-
-| Variable | Description |
-|----------|-------------|
-| `PROMPT_FILE` | Path to prompt template file. |
+| `LLMHUB_ENDPOINT` | The LLM hub's OpenAI-compatible base URL. |
+| `LLMHUB_KEY` | **Secret**: the hub's API key. |
+| `LLMHUB_MODEL` | The model the hub runs (production: `GPT-oss-120b`); logged as `modelId`. |
 | `LLMHUB_NO_CACHE` | `1` asks the LLM hub (a LiteLLM proxy) for a fresh answer instead of a cached one; for test runs, off by default. |
-| `SEARCH_ENDPOINT` | URL for semantic search API. |
-| `COLOR_BUNDLE_SEARCH` | API endpoint for color-matching queries. |
+| `PROMPT_FILE` | Optional. Unset, the prompt that ships with the code is used (`data/prompt.txt`, `/app/data/prompt.txt` in the image). Its sha256 is logged at start, shown by `/health` and kept in every log record as `promptSha256`. |
+| `MAX_RETRIES` | Attempts per request, default `10`. |
+
+### 🔍 Tag search
+
+| Variable | Description |
+|----------|-------------|
+| `SEARCH_ENDPOINT` | The tag search's `/search_osm_tag_v2`. |
+| `COLOR_BUNDLE_SEARCH` | The tag search's `/color_mapping`. |
 
 ### 🗂️ Persistence (MongoDB)
 
@@ -73,6 +57,9 @@ Below are the most relevant environment variables used in this module. For full 
 | `MONGO_COLLECTION_NAME` | Name of the collection for saving sessions/results. |
 
 > **🔒 Security Note:** Never commit real secrets. Always use `.env.example` and avoid pushing sensitive values to version control.
+
+The prompt is part of the image: deploy a prompt change by building a new image, not by
+editing a file on the server.
 
 ---
 
@@ -101,7 +88,7 @@ repository keeps a byte-identical copy. `tests/test_imr_check.py` fails when the
 from a checkout of the query API next to this one (or from the file `IMR_SCHEMA_SOURCE` names),
 and skips when neither is there.
 
-## ❗ Errors
+## ❗ Errors and warnings
 
 Every error answer is `{"status": "error", "errorType": ..., "message": ...}` with a status that
 says whose fault it is (all of them used to be a 400):

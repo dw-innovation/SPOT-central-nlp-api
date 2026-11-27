@@ -14,7 +14,6 @@ sys.path.append(PROJECT_PATH)
 SEARCH_ENDPOINT = os.getenv("SEARCH_ENDPOINT")
 COLOR_BUNDLE_SEARCH = os.getenv("COLOR_BUNDLE_SEARCH")
 PLURAL_ENGINE = inflect.engine()
-DEFAULT_DISTANCE = os.getenv("DEFAULT_DISTANCE")
 
 load_dotenv()
 
