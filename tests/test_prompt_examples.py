@@ -40,7 +40,7 @@ FROM_THE_GOLD = [
 # spatial terms), not examples.
 GENERIC = {"lanes in each direction", "in close distance to"}
 
-# Sentences of the end-to-end gold (kid2-spot e2e/gold/cases.jsonl) the prompt once held.
+# Sentences of the end-to-end gold (kid2-spot-benchmark e2e/gold/cases.jsonl) the prompt once held.
 FROM_THE_E2E_GOLD = ["аптеки", "кафулиња", "Тинекс", "hotels within a 10 minute walk"]
 
 
@@ -79,7 +79,7 @@ E2E_GENERIC = {"close to each other", "next to each other", "at most 5 m", "minu
 def test_no_four_words_from_an_end_to_end_case():
     path = os.environ.get("E2E_CASES")
     if not path or not Path(path).exists():
-        pytest.skip("E2E_CASES (kid2-spot e2e/gold/cases.jsonl) not set")
+        pytest.skip("E2E_CASES (kid2-spot-benchmark e2e/gold/cases.jsonl) not set")
     prompt = _four_word_runs(PROMPT)
     shared = set()
     for line in Path(path).read_text(encoding="utf-8").splitlines():

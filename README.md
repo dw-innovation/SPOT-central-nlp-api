@@ -65,7 +65,7 @@ their own variables.)
 The prompt is part of the image: deploy a prompt change by building a new image, not by
 editing a file on the server. Its examples are invented, never taken from a benchmark's gold
 sentences (they would flatter the score): `tests/test_prompt_examples.py` keeps the old ones out
-and, with `GOLD_FILE=<official gold .xlsx>` and `E2E_CASES=<kid2-spot e2e/gold/cases.jsonl>`,
+and, with `GOLD_FILE=<official gold .xlsx>` and `E2E_CASES=<kid2-spot-benchmark e2e/gold/cases.jsonl>`,
 fails on any four-word run the prompt shares with a gold sentence.
 
 Every request leaves one record, the refused ones too (an unknown model, an IMR that does not
