@@ -209,3 +209,39 @@ def test_fixed_tags_next_to_a_placeholder_stay_fixed():
     assert props == [{"or": [{"key": "amenity", "operator": "=", "value": "drinking_water"},
                              {"key": "drinking_water", "operator": "=", "value": "no"}]}]
 
+
+
+# NLP3: a colour the colour index does not know crashed the request.
+
+def colour_leaves(value):
+    return leaves(filters({"id": 0, "name": "building", "type": "nwr",
+                           "properties": [{"name": "color", "operator": "=", "value": value}]}))
+
+
+def test_a_known_colour_takes_its_bundle():
+    assert colour_leaves("brown") == [{"or": [
+        {"key": "colour", "operator": "=", "value": "brown"},
+        {"key": "building:colour", "operator": "=", "value": "brown"},
+        {"key": "colour", "operator": "=", "value": "tan"},
+        {"key": "building:colour", "operator": "=", "value": "tan"}]}]
+
+
+def test_the_colour_is_looked_up_in_lower_case():
+    assert colour_leaves("  Red ")[0]["or"][1]["value"] == "red"
+    assert len(colour_leaves("Red")[0]["or"]) == 4
+
+
+@pytest.mark.parametrize("value", ["turquoise", "Turquoise", "dark turquoise"])
+def test_an_unknown_colour_is_searched_as_written(value):
+    expected = " ".join(value.split()).lower()
+    assert colour_leaves(value) == [{"or": [
+        {"key": "colour", "operator": "=", "value": expected},
+        {"key": "building:colour", "operator": "=", "value": expected}]}]
+
+
+def test_an_empty_bundle_is_no_bundle(monkeypatch):
+    async def empty(word):
+        return {"name": word, "color_values": []}
+
+    monkeypatch.setattr(adopt, "fetch_color_bundles", empty)
+    assert colour_leaves("golden")[0]["or"][0]["value"] == "golden"

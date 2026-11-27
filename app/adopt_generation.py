@@ -142,6 +142,22 @@ def without_placeholder(item):
     return item
 
 
+async def colour_values(colour: str) -> list:
+    """The OSM values of a colour's bundle in the colour index, or the colour itself (NLP3).
+
+    The colour index has no "grey", "golden" or "turquoise", and answers a colour it does not
+    know with null; reading `color_values` of that raised a TypeError, and the request failed
+    after all retries. A colour the index does not know is searched as it is written, in lower
+    case, as the frontend's chat conversion does (`chatQuery.server.ts`).
+    """
+    word = " ".join(str(colour).split()).lower()
+    bundle = await fetch_color_bundles(word)
+    values = bundle.get("color_values") if isinstance(bundle, dict) else None
+    if isinstance(values, list) and values:
+        return values
+    return [word]
+
+
 async def build_filters(node):
     """
     Build IMR-compatible filter blocks for a single parsed node.
@@ -240,9 +256,7 @@ async def build_filters(node):
                         "colour" in ent_property_imr[0]["key"]
                         or "color" in ent_property_imr[0]["key"]
                     ):
-                        color_values = (await fetch_color_bundles(new_ent_value))[
-                            "color_values"
-                        ]
+                        color_values = await colour_values(new_ent_value)
                     else:
                         color_values = [new_ent_value]
                     for number, color_value in enumerate(color_values):
