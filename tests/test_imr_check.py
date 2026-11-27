@@ -136,3 +136,17 @@ def test_an_invalid_imr_is_a_422_without_retries(endpoint):
     assert model.calls == 1
     assert logged[-1]["status"] == "error" and logged[-1]["error"] == body["message"]
     assert logged[-1]["rawOutput"] == "invented model output"
+
+
+def test_an_invalid_imr_keeps_the_warnings(endpoint, monkeypatch):
+    dropped = [{"type": "objectDropped", "name": "zorblax", "relationsDropped": 0,
+                "message": "No OSM tags were found for 'zorblax'."}]
+
+    async def adopt(self, raw_output):
+        return {"imr": self.imr, "display": [], "warnings": dropped}
+
+    monkeypatch.setattr(FakeModel, "adopt", adopt)
+    answer, model, logged = endpoint(NO_EDGE_VALUE)
+    assert answer.status_code == 422
+    assert answer.json()["warnings"] == dropped
+    assert logged[-1]["warnings"] == dropped

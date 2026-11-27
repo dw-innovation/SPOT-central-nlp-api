@@ -218,8 +218,10 @@ def record_fields(model: str) -> dict:
     }
 
 
-async def imr_invalid_response(sentence, model, username, raw_output, imr, problem):
-    """A 422 for a final IMR that does not fit the IMR schema; logged with the model output."""
+async def imr_invalid_response(sentence, model, username, raw_output, imr, problem, warnings=()):
+    """A 422 for a final IMR that does not fit the IMR schema; logged with the model output and
+    the warnings of the conversion (what was left out), as a success is."""
+    warnings = list(warnings)
     message = f"imrInvalid: the model's search does not fit {IMR_SCHEMA['$id']}: {problem}"
     logger.error(message)
     await log_to_mongodb(
@@ -232,6 +234,7 @@ async def imr_invalid_response(sentence, model, username, raw_output, imr, probl
             "status": "error",
             "errorType": "imrInvalid",
             "error": message,
+            "warnings": warnings,
             "username": username,
             **record_fields(model),
         }
@@ -240,7 +243,7 @@ async def imr_invalid_response(sentence, model, username, raw_output, imr, probl
         status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
         content=jsonable_encoder(
             {"status": "error", "errorType": "imrInvalid", "message": message, "imr": imr,
-             "rawOutput": raw_output}
+             "rawOutput": raw_output, "warnings": warnings}
         ),
     )
 
@@ -303,7 +306,8 @@ async def transform_sentence_to_imr(body: RequestBody):
                     # The answer would fail at the query API anyway: say why now, and do not
                     # retry a model answer that was read without an error.
                     return await imr_invalid_response(
-                        sentence, model, username, raw_output, adopted_result["imr"], problem
+                        sentence, model, username, raw_output, adopted_result["imr"], problem,
+                        adopted_result.get("warnings", []),
                     )
 
                 logger.info(f"Endpoint attempt {attempt} succeeded.")
