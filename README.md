@@ -77,6 +77,15 @@ editing a file on the server.
 
 ---
 
+## 📏 Distances
+
+Every relation's distance and every cluster's `maxDistance` leave the NLP as `<number> <unit>`
+(`app/distances.py`): "1,100 m" → `1100 m`, "1,5 km" → `1.5 km`, "50 feet" → `50 ft`,
+"2 kilometres" → `2 km`, a bare number → metres. The rules are those of the query API's
+distance parser (`parse_length` in its `lib/utils.py`); the user's unit is kept. What is no
+distance ("5 minutes", "about 200 m") is left as written, and the query API refuses it with
+the reason.
+
 ## ✅ The IMR check
 
 Before an IMR is sent on, `app/imr_check.py` checks it against the IMR schema

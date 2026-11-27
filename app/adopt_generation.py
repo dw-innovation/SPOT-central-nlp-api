@@ -7,6 +7,11 @@ import httpx
 import inflect
 from dotenv import load_dotenv
 
+try:
+    from distances import clean_distance
+except ImportError:  # imported as app.adopt_generation (the tests)
+    from app.distances import clean_distance
+
 load_dotenv()
 PROJECT_PATH = os.getcwd()
 sys.path.append(PROJECT_PATH)
@@ -427,18 +432,8 @@ def as_min_points(value):
 
 
 def as_distance(value):
-    """maxDistance as a string with a unit: a bare number is metres, as the query API reads it."""
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, (int, float)):
-        return f"{value:g} m"
-    if isinstance(value, str) and value.strip():
-        text = value.strip()
-        try:
-            return f"{float(text):g} m"
-        except ValueError:
-            return text
-    return value
+    """maxDistance as "<number> <unit>": a bare number is metres, as the query API reads it (NLP5)."""
+    return clean_distance(value)
 
 
 def cluster_fields(node, relations=None):
@@ -628,6 +623,9 @@ async def adopt_generation(parsed_result):
                     continue
                 if rel.get("type") == "dist":
                     rel["type"] = "distance"
+                if rel.get("type") == "distance" and "value" in rel:
+                    # "1,100 m", "50 feet", "2 kilometres" as "1100 m", "50 ft", "2 km" (NLP5)
+                    rel["value"] = clean_distance(rel["value"])
                 kept_rels.append(rel)
             parsed_result["edges"] = kept_rels
 
