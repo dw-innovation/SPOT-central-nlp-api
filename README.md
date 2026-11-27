@@ -93,6 +93,22 @@ Below are the most relevant environment variables used in this module. For full 
 
 ---
 
+## ✅ The IMR check
+
+Before an IMR is sent on, `app/imr_check.py` checks it against the IMR schema
+`app/schemas/imr.v1.json`, in the draft form (`definitions.Draft`) that the query API's
+`/validate-spot-query` accepts: the area may still be a name, and an answer with no nodes
+(nothing to search) passes. An IMR that does not fit is answered at once with **422**
+(`errorType: imrInvalid`, the place and reason, the IMR and the model output) and logged to
+MongoDB with `status: error`; it is not retried.
+
+The schema belongs to the query API (`kid2-spot-osm-query-api/app/schemas/imr.v1.json`); this
+repository keeps a byte-identical copy. `tests/test_imr_check.py` fails when the copy drifts
+from a checkout of the query API next to this one (or from the file `IMR_SCHEMA_SOURCE` names),
+and skips when neither is there.
+
+---
+
 ## 🩺 Health Endpoint
 
 `GET /health` reports whether the service can actually do its job, checking the

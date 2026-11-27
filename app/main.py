@@ -9,6 +9,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from health import run_health_checks
+from imr_check import SCHEMA as IMR_SCHEMA, imr_problem
 from llama_inference import LlamaInference
 from llmhub_inference import LLMHubInference
 from loguru import logger
@@ -156,6 +157,31 @@ async def log_to_mongodb(document: dict) -> None:
         logger.error(f"Failed to log inference result to MongoDB: {e}")
 
 
+async def imr_invalid_response(sentence, model, username, raw_output, imr, problem):
+    """A 422 for a final IMR that does not fit the IMR schema; logged with the model output."""
+    message = f"imrInvalid: the model's search does not fit {IMR_SCHEMA['$id']}: {problem}"
+    logger.error(message)
+    await log_to_mongodb(
+        {
+            "timestamp": f"{datetime.now():%Y-%m-%d %H:%M:%S%z}",
+            "inputSentence": sentence,
+            "imr": imr,
+            "rawOutput": raw_output,
+            "modelVersion": model,
+            "status": "error",
+            "error": message,
+            "username": username,
+        }
+    )
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        content=jsonable_encoder(
+            {"status": "error", "errorType": "imrInvalid", "message": message, "imr": imr,
+             "rawOutput": raw_output}
+        ),
+    )
+
+
 @app.post(
     "/transform-sentence-to-imr",
     response_model=Response,
@@ -172,6 +198,10 @@ async def transform_sentence_to_imr(body: RequestBody):
     Args:
         body (RequestBody): Request payload containing input sentence,
             model name, username, and environment.
+
+    The final IMR is checked against the IMR schema (imr_check.py) before it is sent on; one
+    that does not fit is answered at once with a 422 (errorType "imrInvalid", the reason, the
+    IMR and the model output), without retries.
 
     Returns:
         dict: A dictionary with the inference result and metadata.
@@ -193,6 +223,14 @@ async def transform_sentence_to_imr(body: RequestBody):
             if response.status_code == status.HTTP_200_OK:
                 raw_output = MODEL_INFERENCES[model].get_raw_output(response)
                 adopted_result = await MODEL_INFERENCES[model].adopt(raw_output)
+
+                problem = imr_problem(adopted_result["imr"])
+                if problem is not None:
+                    # The answer would fail at the query API anyway: say why now, and do not
+                    # retry a model answer that was read without an error.
+                    return await imr_invalid_response(
+                        sentence, model, username, raw_output, adopted_result["imr"], problem
+                    )
 
                 logger.info(f"Endpoint attempt {attempt} succeeded.")
                 model_result = {
