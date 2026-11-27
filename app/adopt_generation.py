@@ -479,6 +479,14 @@ def unique_names(nodes):
     return nodes
 
 
+NOTHING_TO_SEARCH = {
+    "type": "nothingToSearch",
+    "message": "This request needs something map data does not hold (such as travel times, opening "
+               "hours, prices or statistics), so there is nothing to search. Try asking for places "
+               "and how they lie to each other.",
+}
+
+
 def property_dropped_warning(object_name, name):
     """What the user is told about a property left out of the search."""
     return {"type": "propertyDropped", "object": object_name, "name": name,
@@ -616,5 +624,8 @@ async def adopt_generation(parsed_result):
 
     warnings = [dropped_warning(name, relations_dropped.get(node_id, 0)) for node_id, name in dropped]
     warnings += property_warnings
+    if not parsed_result.get("nodes") and not dropped:
+        # The model found nothing to search: a request map data cannot answer (NLP17).
+        warnings.append(NOTHING_TO_SEARCH)
     all_result = {"imr": parsed_result, "display": display, "warnings": warnings}
     return all_result

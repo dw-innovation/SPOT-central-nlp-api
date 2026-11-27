@@ -112,7 +112,9 @@ relations, so the rest still runs. The answer then has `warnings`, one per objec
 `{"type": "objectDropped", "name": ..., "relationsDropped": ..., "message": ...}`; the frontend
 shows each `message` to the user. A property the tag search finds no tags for is left out
 the same way, with `{"type": "propertyDropped", "object": ..., "name": ..., "message": ...}`.
-`warnings` is empty when nothing was left out.
+An answer with nothing to search (the prompt's rule for requests map data cannot answer, such
+as travel times or opening hours) has no nodes and one `{"type": "nothingToSearch", "message":
+...}`. `warnings` is empty when nothing was left out.
 
 ---
 

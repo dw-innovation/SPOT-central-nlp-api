@@ -192,3 +192,16 @@ def test_a_property_without_tags_is_left_out_with_a_warning():
     assert result["warnings"] == [{"type": "propertyDropped", "object": "cafe", "name": "zorblax rating",
                                    "message": 'No OpenStreetMap tags were found for "zorblax rating", '
                                               'so the search for "cafes" does not use it.'}]
+
+
+# NLP17: an answer with no entities (a request map data cannot answer) says so.
+
+def test_nothing_to_search_is_said():
+    result = run({"area": {"type": "area", "value": "invented town"}, "entities": []})
+    assert result["imr"]["nodes"] == []
+    assert [w["type"] for w in result["warnings"]] == ["nothingToSearch"]
+
+
+def test_objects_left_out_are_not_called_nothing_to_search():
+    result = run({"area": {"type": "bbox"}, "entities": [{"id": 0, "name": "zorblax", "type": "nwr"}]})
+    assert [w["type"] for w in result["warnings"]] == ["objectDropped"]
