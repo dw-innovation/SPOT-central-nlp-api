@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
 import httpx
-from adopt_generation import AdoptFuncError
+from adopt_generation import AdoptFuncError, close_tag_search_client
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request, Response, status
 from fastapi.encoders import jsonable_encoder
@@ -51,6 +51,11 @@ def ensure_record_ttl(target, days: str) -> bool:
 async def record_expiry() -> None:
     if RECORD_TTL_DAYS:
         await asyncio.to_thread(ensure_record_ttl, collection, RECORD_TTL_DAYS)
+
+
+@app.on_event("shutdown")
+async def close_clients() -> None:
+    await close_tag_search_client()
 
 origins = ["*"]
 app.add_middleware(

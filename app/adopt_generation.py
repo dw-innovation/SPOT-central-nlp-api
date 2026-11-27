@@ -1,6 +1,8 @@
+import asyncio
 import os
 import re
 import sys
+import weakref
 from collections.abc import Iterable
 
 import httpx
@@ -19,6 +21,9 @@ sys.path.append(PROJECT_PATH)
 SEARCH_ENDPOINT = os.getenv("SEARCH_ENDPOINT")
 COLOR_BUNDLE_SEARCH = os.getenv("COLOR_BUNDLE_SEARCH")
 PLURAL_ENGINE = inflect.engine()
+# TLS certificates of the tag search are checked (they were not, NLP22); "false" turns the check
+# off for a tag search with a certificate of its own making.
+TAG_SEARCH_VERIFY_TLS = os.getenv("TAG_SEARCH_VERIFY_TLS", "true").strip().lower() not in ("0", "false", "no", "off")
 
 load_dotenv()
 
@@ -78,6 +83,30 @@ class AdoptFuncError(Exception):
         super().__init__(self.message)
 
 
+_CLIENTS = weakref.WeakKeyDictionary()  # event loop -> its HTTP client for the tag search
+
+
+def new_client() -> httpx.AsyncClient:
+    return httpx.AsyncClient(verify=TAG_SEARCH_VERIFY_TLS)
+
+
+def tag_search_client() -> httpx.AsyncClient:
+    """One HTTP client per event loop for every tag search call, so its connections are reused
+    (a new client per lookup opened a new connection, and TLS handshake, each time; NLP22)."""
+    loop = asyncio.get_running_loop()
+    client = _CLIENTS.get(loop)
+    if client is None or client.is_closed:
+        client = _CLIENTS[loop] = new_client()
+    return client
+
+
+async def close_tag_search_client() -> None:
+    """Close this event loop's client (at shutdown)."""
+    client = _CLIENTS.pop(asyncio.get_running_loop(), None)
+    if client is not None:
+        await client.aclose()
+
+
 async def search_osm_tag(entity):
     """
     Query the OSM tag search service for an entity name and return IMR hints.
@@ -89,10 +118,9 @@ async def search_osm_tag(entity):
         dict | list: Parsed JSON response from the search endpoint.
     """
     params = {"word": entity, "limit": 1, "detail": False}
-    async with httpx.AsyncClient(verify=False) as client:
-        r = await client.get(url=SEARCH_ENDPOINT, params=params)
-        r.raise_for_status()
-        return r.json()
+    r = await tag_search_client().get(url=SEARCH_ENDPOINT, params=params)
+    r.raise_for_status()
+    return r.json()
 
 
 async def fetch_color_bundles(color: str):
@@ -106,10 +134,19 @@ async def fetch_color_bundles(color: str):
         dict: Parsed JSON containing `color_values` and related metadata.
     """
     params = {"color": color, "limit": 1, "detail": False}
-    async with httpx.AsyncClient(verify=False) as client:
-        r = await client.get(url=COLOR_BUNDLE_SEARCH, params=params)
-        r.raise_for_status()
-        return r.json()
+    r = await tag_search_client().get(url=COLOR_BUNDLE_SEARCH, params=params)
+    r.raise_for_status()
+    return r.json()
+
+
+async def gather_in_order(*calls):
+    """Run the calls at the same time and return their results in order; when any fails, the
+    first failure (in order) is raised once all have finished, so none is left running."""
+    results = await asyncio.gather(*calls, return_exceptions=True)
+    for result in results:
+        if isinstance(result, BaseException):
+            raise result
+    return results
 
 
 VALUE_PLACEHOLDERS = ("***example***", "***numeric***")
@@ -281,7 +318,10 @@ async def build_filters(node, warnings=None):
         ValueError: When the property IMR block does not contain 'or' or 'and'.
     """
     node_name = node["name"]
-    osm_results = await search_osm_tag(node_name)
+    properties = node.get("properties") or []
+    # The object and its properties are looked up at the same time (NLP22).
+    osm_results, *property_results = await gather_in_order(
+        search_osm_tag(node_name), *(search_osm_tag(prop["name"]) for prop in properties))
     if len(osm_results) == 0:
         return None
     ent_filters = osm_results[0]["imr"]
@@ -304,9 +344,8 @@ async def build_filters(node, warnings=None):
 
         node_flts.append(processed_filters[0])
 
-        for node_flt in node["properties"]:
+        for node_flt, ent_property_imr in zip(node["properties"], property_results):
             ent_property = node_flt["name"]
-            ent_property_imr = await search_osm_tag(ent_property)
             if not ent_property_imr or not ent_property_imr[0].get("imr"):
                 # No tags for the property: it is left out and the user is told, as for an
                 # object (INF5); it raised an IndexError, retried 10 times.
@@ -561,17 +600,27 @@ async def adopt_generation(parsed_result):
         # "entities:" left empty or out: nothing to search, as "entities: []" (NLP17)
         parsed_result["nodes"] = parsed_result.pop("entities", None) or []
 
+        for node in parsed_result["nodes"]:
+            if "name" not in node and "type" in node:
+                node["name"] = node["type"]
+        searched = [node for node in parsed_result["nodes"] if "name" in node]
+        # Every object's lookups at the same time (NLP22); warnings and results stay in the
+        # objects' order.
+        node_warnings = [[] for _ in searched]
+        all_filters = await gather_in_order(
+            *(build_filters(node, warnings) for node, warnings in zip(searched, node_warnings)))
+        for warnings in node_warnings:
+            property_warnings.extend(warnings)
+        filters_of = {id(node): node_filters for node, node_filters in zip(searched, all_filters)}
+
         processed_nodes = []
         for node in parsed_result["nodes"]:
-            if "name" not in node:
-                if "type" in node:
-                    node["name"] = node["type"]
-                else:
-                    print(f"{node} has not the required name field and no type to use as fallback!")
-                    dropped.append((node.get("id"), None))
-                    continue
+            if id(node) not in filters_of:
+                print(f"{node} has not the required name field and no type to use as fallback!")
+                dropped.append((node.get("id"), None))
+                continue
+            node_filters = filters_of[id(node)]
             display_name = display_name_of(node["name"])
-            node_filters = await build_filters(node, property_warnings)
 
             if node_filters:
                 # Only objects that are searched are listed (a dropped one was listed too, NLP28).

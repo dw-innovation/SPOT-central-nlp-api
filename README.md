@@ -50,6 +50,7 @@ their own variables.)
 |----------|-------------|
 | `SEARCH_ENDPOINT` | The tag search's `/search_osm_tag_v2`. |
 | `COLOR_BUNDLE_SEARCH` | The tag search's `/color_mapping`. |
+| `TAG_SEARCH_VERIFY_TLS` | Default `true`: the tag search's TLS certificate is checked. `false` only for a tag search with a certificate of its own making. All lookups of a request run at the same time over one shared connection pool. |
 
 ### 🗂️ Persistence (MongoDB)
 
