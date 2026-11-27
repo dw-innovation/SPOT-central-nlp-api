@@ -189,6 +189,28 @@ def takes_value_test(items):
     return waits_for_value if any(waits_for_value(item) for item in items) else is_placeholder
 
 
+def with_brand(block, brand):
+    """A filter block whose ***example*** leaves hold the brand, at any depth of and/or."""
+    if isinstance(block, list):
+        return [with_brand(item, brand) for item in block]
+    if not isinstance(block, dict):
+        return block
+    if "key" in block:
+        return {**block, "value": brand} if str(block.get("value", "")).lower() == "***example***" else block
+    return {logic: with_brand(items, brand) if isinstance(items, list) else items
+            for logic, items in block.items()}
+
+
+def display_name_of(name):
+    """The plural shown for an object; a brand is shown as written ("brand:H&M" is "H&M", not
+    "h&ms", NLP28)."""
+    if name.startswith("brand:"):
+        return name.replace("brand:", "", 1).strip()
+    if not PLURAL_ENGINE.singular_noun(name):
+        return PLURAL_ENGINE.plural_noun(name)
+    return name
+
+
 def without_placeholder(item):
     """A tag filter whose placeholder value is replaced by ***any*** (the tag is present)."""
     if isinstance(item, dict) and str(item.get("value", "")).lower() in VALUE_PLACEHOLDERS:
@@ -250,21 +272,10 @@ async def build_filters(node):
     ent_filters = osm_results[0]["imr"]
 
     if node_name.startswith("brand:"):
-        brand_name = node_name.replace("brand:", "")
-        ent_filters = [
-            {
-                "or": [
-                    {
-                        **sub_item,
-                        "value": brand_name
-                        if sub_item["value"] == "***example***"
-                        else sub_item["value"],
-                    }
-                    for sub_item in item["or"]
-                ]
-            }
-            for item in ent_filters
-        ]
+        # The brand fills the bundle's ***example*** leaves, in an OR or an AND block (an AND
+        # block raised a KeyError, NLP28).
+        brand_name = node_name.replace("brand:", "", 1).strip()
+        ent_filters = [with_brand(item, brand_name) for item in ent_filters]
 
     processed_filters = []
     if len(ent_filters) > 0:
@@ -531,24 +542,16 @@ async def adopt_generation(parsed_result):
                     print(f"{node} has not the required name field and no type to use as fallback!")
                     dropped.append((node.get("id"), None))
                     continue
-            if not PLURAL_ENGINE.singular_noun(node["name"]):
-                display_name = PLURAL_ENGINE.plural_noun(node["name"])
-            else:
-                display_name = node["name"]
-
-            if display_name.startswith("brand:"):
-                display_name = display_name.replace("brand:", "")
-
-            display_item = {
-                "name": node["name"],
-                "display_name": display_name,
-                "display_props": node["properties"] if "properties" in node else [],
-            }
-            display.append(display_item)
-
+            display_name = display_name_of(node["name"])
             node_filters = await build_filters(node)
 
             if node_filters:
+                # Only objects that are searched are listed (a dropped one was listed too, NLP28).
+                display.append({
+                    "name": node["name"],
+                    "display_name": display_name,
+                    "display_props": node["properties"] if "properties" in node else [],
+                })
                 cluster = cluster_fields(node, parsed_result.get("relations"))
                 if cluster is not None:
                     processed_nodes.append(

@@ -141,3 +141,41 @@ def test_an_and_bundle_with_a_value_stays_and(and_bundles):
     built = asyncio.run(adopt.build_filters(node))
     assert built[0]["and"][1] == {"and": [HEIGHT_AND[0]["and"][0],
                                           {"key": "height", "operator": ">", "value": "20 m"}]}
+
+
+# NLP28: a brand in an AND block, the display name of a brand, dropped objects in the display list.
+
+BRAND = [{"or": [{"key": "name", "operator": "~", "value": "***example***"},
+                 {"key": "brand", "operator": "~", "value": "***example***"}]}]
+BRAND_AND = [{"and": [{"key": "amenity", "operator": "=", "value": "fast_food"},
+                      {"or": [{"key": "brand", "operator": "~", "value": "***example***"},
+                              {"key": "name", "operator": "~", "value": "***example***"}]}]}]
+
+
+@pytest.fixture
+def brands():
+    INDEX["brand:H&M"] = BRAND
+    INDEX["brand:Burger Palace"] = BRAND_AND
+    yield
+    del INDEX["brand:H&M"], INDEX["brand:Burger Palace"]
+
+
+def test_a_brand_in_an_and_block_fills_its_placeholders(brands):
+    imr = run({"area": {"type": "bbox"}, "entities": [{"id": 0, "name": "brand:Burger Palace", "type": "nwr"}]})["imr"]
+    block = imr["nodes"][0]["filters"][0]["and"]
+    assert block[0] == {"key": "amenity", "operator": "=", "value": "fast_food"}
+    assert {leaf["value"] for leaf in block[1]["or"]} == {"Burger Palace"}
+
+
+def test_a_brand_is_shown_as_written(brands):
+    result = run({"area": {"type": "bbox"}, "entities": [{"id": 0, "name": "brand:H&M", "type": "nwr"}]})
+    assert result["imr"]["nodes"][0]["display_name"] == "H&M"
+    assert result["display"][0]["display_name"] == "H&M"
+    assert {leaf["value"] for leaf in result["imr"]["nodes"][0]["filters"][0]["or"]} == {"H&M"}
+
+
+def test_the_display_list_has_only_searched_objects():
+    result = run({"area": {"type": "bbox"}, "entities": [
+        {"id": 0, "name": "cafe", "type": "nwr"}, {"id": 1, "name": "zorblax", "type": "nwr"}]})
+    assert [d["name"] for d in result["display"]] == ["cafe"]
+    assert [w["name"] for w in result["warnings"]] == ["zorblax"]
