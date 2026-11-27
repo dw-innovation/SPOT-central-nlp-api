@@ -18,4 +18,5 @@ RUN pip install --no-cache-dir -r /app/requirements.txt
 
 EXPOSE 8080
 
-CMD exec uvicorn main:app --reload --port 8080 --host 0.0.0.0
+# No --reload: it watches the code for changes, which production never needs (NLP26).
+CMD exec uvicorn main:app --port 8080 --host 0.0.0.0
