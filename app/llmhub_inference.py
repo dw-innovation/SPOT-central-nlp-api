@@ -100,6 +100,7 @@ class LLMHubInference:
     """
 
     model_id = os.getenv("LLMHUB_MODEL")
+    prompt_file = PROMPT_FILE
     prompt_sha256 = PROMPT_SHA256
 
     async def generate(self, sentence: str, environment: str) -> LLMHubResponse:

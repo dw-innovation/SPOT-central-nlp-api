@@ -160,3 +160,19 @@ def test_a_success_record_says_which_model_and_prompt(service):
     assert record["status"] == "success" and record["modelId"] == "invented-model"
     assert len(record["promptSha256"]) == 64 and record["createdAt"].tzinfo is not None
     assert "createdAt" not in response.json()  # the answer itself is unchanged
+
+
+# INF6: the prompt is part of the image; /health says which one answers.
+
+def test_health_names_the_prompt(service):
+    call, main, adopt, monkeypatch = service
+    import hashlib
+    from fastapi.testclient import TestClient
+
+    async def checks(client):
+        return {"status": "ok"}, True
+
+    monkeypatch.setattr(main, "run_health_checks", checks)
+    body = TestClient(main.app).get("/health").json()
+    assert body["prompt"]["sha256"] == hashlib.sha256(b"invented prompt").hexdigest()
+    assert body["prompt"]["file"].endswith("prompt.txt")

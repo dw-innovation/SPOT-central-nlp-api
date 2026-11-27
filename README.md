@@ -139,6 +139,9 @@ curl -s https://kid2spotnlpapi.lab-dw.com/health | jq
 }
 ```
 
+The body also names the system prompt this instance answers with: `"prompt": {"file": ...,
+"sha256": ...}`.
+
 Returns **200** while every *critical* dependency answers and **503** otherwise,
 so an uptime check needs no body parsing.
 

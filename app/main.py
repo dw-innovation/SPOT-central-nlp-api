@@ -108,6 +108,9 @@ async def health() -> JSONResponse:
     performs no inference, so it is cheap enough to poll continuously.
     """
     report, healthy = await run_health_checks(client)
+    # Which prompt this instance answers with (INF6: the server mounted its own over the image's).
+    inference = MODEL_INFERENCES["llmhub"]
+    report["prompt"] = {"file": str(inference.prompt_file), "sha256": inference.prompt_sha256}
     return JSONResponse(
         content=report,
         status_code=status.HTTP_200_OK if healthy else status.HTTP_503_SERVICE_UNAVAILABLE,
