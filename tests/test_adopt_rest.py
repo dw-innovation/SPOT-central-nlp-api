@@ -52,9 +52,9 @@ def prop_leaf(name, operator, value, entity="building"):
     ("~", "3", ("=", "3")),            # height ~ 3 matched 30 and 130
     ("~", "3 m", ("=", "3 m")),        # the query API converts length units
     ("==", "12", ("=", "12")),
-    (">=", "10", (">", "9")),          # "10 or more": the IMR has no >=
-    ("≥", "10", (">", "9")),
-    ("<=", "4", ("<", "5")),
+    (">=", "10", (">", "10")),         # a height is a measure: no whole steps
+    ("≥", "10 m", (">", "10 m")),
+    ("<=", "5", ("<", "5")),           # "at most 5 m" stays < 5 (it became < 6)
     (">=", "2.5 m", (">", "2.5 m")),
     (">", "20 m", (">", "20 m")),
 ])
@@ -65,6 +65,7 @@ def test_height_comparisons(operator, value, expected):
 
 @pytest.mark.parametrize("operator, value, expected", [
     ("=", "10 floors", ("=", "10")), (">", "3 storeys", (">", "3")), (">=", "10 floors", (">", "9")),
+    (">=", "10", (">", "9")), ("<=", "4", ("<", "5")),  # counts move by one: the IMR has no >= or <=
     (None, "4 levels", ("=", "4")),
 ])
 def test_counts_lose_their_unit_word(operator, value, expected):

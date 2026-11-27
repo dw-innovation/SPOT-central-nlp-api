@@ -143,13 +143,24 @@ def as_whole(number: str):
     return int(value) if value.is_integer() else None
 
 
+COUNT_KEYS = ("levels", "lanes", "floors", "seats", "capacity")
+
+
+def is_count(item, value):
+    """Whether a value is a count (whole steps), not a measure: by the tag key, or a count word."""
+    key = str(item.get("key", "")).lower()
+    match = COUNT_WORDS.match(str(value))
+    return any(word in key for word in COUNT_KEYS) or bool(match and match.group(2))
+
+
 def comparison(item, operator, value):
     """The operator and value of a filled filter, in the four operators the IMR knows (NLP13).
 
-    "==" is "=", ">=" of a whole number N is "> N-1" and "<=" is "< N+1" (of other numbers ">" and
-    "<"); a number never compares with "~" (height ~ 3 matched 30 and 130), and a count keeps
-    no unit word ("10 floors" is 10). Length units stay: the query API converts them. Any other
-    operator is left for the final IMR check, which names it.
+    "==" is "=", ">=" of a count N (floors, levels, lanes) is "> N-1" and "<=" is "< N+1"; of a
+    measure (height, length) ">" and "<" with the same value; a number never compares with "~"
+    (height ~ 3 matched 30 and 130), and a count keeps no unit word ("10 floors" is 10). Length
+    units stay: the query API converts them. Any other operator is left for the final IMR check,
+    which names it.
     """
     operator = OPERATOR_SYNONYMS.get(operator.strip().lower(), operator.strip()) if operator else operator
     numeric = str(item.get("value", "")).lower() == "***numeric***"
@@ -160,7 +171,7 @@ def comparison(item, operator, value):
         if operator == "~":
             operator = "="
     if operator in (">=", "<="):
-        whole = as_whole(value) if numeric or COUNT_WORDS.match(value) else None
+        whole = as_whole(value) if is_count(item, value) else None
         if whole is not None:
             value = str(whole - 1 if operator == ">=" else whole + 1)
         operator = operator[0]

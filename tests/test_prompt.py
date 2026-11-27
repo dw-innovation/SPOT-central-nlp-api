@@ -105,6 +105,7 @@ def test_numbers_use_equals_and_the_four_operators():
     assert 'use "~" for exact values' not in PROMPT
     assert 'use "=" for exact values (never "~")' in PROMPT
     assert "10 floors or more\" → > 9" in PROMPT
+    assert '"at most 5 m" is "< 5 m"' in PROMPT  # a measure does not move by one
     numeric = re.compile(r"^\d+(\.\d+)?(\s*[a-z]+)?$")
     for number, sentence, output in examples():
         for entity in output["entities"]:
