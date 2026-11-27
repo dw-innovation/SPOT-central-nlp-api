@@ -13,6 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from health import run_health_checks
 from imr_check import SCHEMA as IMR_SCHEMA, imr_problem
+import service_auth
 from llmhub_inference import LLMHubInference
 from loguru import logger
 from pydantic import BaseModel
@@ -50,6 +51,9 @@ def ensure_record_ttl(target, days: str) -> bool:
 
 @app.on_event("startup")
 async def record_expiry() -> None:
+    problem = service_auth.startup_problem()
+    if problem:
+        raise RuntimeError(problem)
     if RECORD_TTL_DAYS:
         await asyncio.to_thread(ensure_record_ttl, collection, RECORD_TTL_DAYS)
 
@@ -57,6 +61,24 @@ async def record_expiry() -> None:
 @app.on_event("shutdown")
 async def close_clients() -> None:
     await close_tag_search_client()
+
+# Routes that need no token: the health check (an uptime checker has no credentials; it exposes no data).
+OPEN_PATHS = ("/health",)
+
+
+@app.middleware("http")
+async def require_service_token(request: Request, call_next):
+    """Every route but /health needs the service token (FE1, NLP6); a monitor token is read-only
+    and the one route here (a transformation) changes nothing but the request log."""
+    if request.method != "OPTIONS" and request.url.path not in OPEN_PATHS:
+        try:
+            claims = service_auth.authorize(request.headers)
+        except service_auth.ServiceTokenError as exc:
+            return JSONResponse(status_code=status.HTTP_401_UNAUTHORIZED, content={
+                "status": "error", "errorType": "unauthenticated", "message": f"unauthenticated: {exc}"})
+        request.state.caller = claims["sub"]
+    return await call_next(request)
+
 
 origins = ["*"]
 app.add_middleware(
@@ -126,6 +148,22 @@ class RequestBody(BaseModel):
     model: str
     username: str
     environment: str
+
+
+# What one request may hold (NLP15): the sentence goes to the LLM hub and into the logs, the
+# other fields into the logs. A model is only ever one of MODEL_INFERENCES' keys (checked below).
+MAX_SENTENCE_CHARS = int(os.getenv("MAX_SENTENCE_CHARS", "2000"))
+MAX_FIELD_CHARS = 128
+
+
+def input_problem(body: "RequestBody") -> Optional[str]:
+    """Why the request is refused before the model is asked, or None."""
+    if len(body.sentence) > MAX_SENTENCE_CHARS:
+        return f"the sentence has {len(body.sentence)} characters, at most {MAX_SENTENCE_CHARS} are read"
+    for name in ("model", "username", "environment"):
+        if len(getattr(body, name)) > MAX_FIELD_CHARS:
+            return f"{name} has more than {MAX_FIELD_CHARS} characters"
+    return None
 
 
 @app.get("/health")
@@ -302,6 +340,10 @@ async def transform_sentence_to_imr(body: RequestBody, request: Request = None):
     # As the user wrote it: lowercasing lost the case of names and broke the Turkish İ (NLP14).
     sentence = body.sentence
     request_id = request_id_of(request)
+    too_big = input_problem(body)
+    if too_big:
+        return JSONResponse(status_code=status.HTTP_400_BAD_REQUEST, content={
+            "status": "error", "errorType": "invalidInput", "message": f"invalidInput: {too_big}"})
     if body.model not in MODEL_INFERENCES:
         # A model this service does not have: no use retrying (it raised a KeyError, retried).
         # Logged like every other request (INF25): the frontend's old default "t5" got this

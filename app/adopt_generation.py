@@ -6,6 +6,7 @@ import weakref
 from collections.abc import Iterable
 
 import httpx
+import service_auth
 import inflect
 from dotenv import load_dotenv
 
@@ -118,7 +119,7 @@ async def search_osm_tag(entity):
         dict | list: Parsed JSON response from the search endpoint.
     """
     params = {"word": entity, "limit": 1, "detail": False}
-    r = await tag_search_client().get(url=SEARCH_ENDPOINT, params=params)
+    r = await tag_search_client().get(url=SEARCH_ENDPOINT, params=params, headers=service_auth.auth_header("nlp"))
     r.raise_for_status()
     return r.json()
 
@@ -134,7 +135,7 @@ async def fetch_color_bundles(color: str):
         dict: Parsed JSON containing `color_values` and related metadata.
     """
     params = {"color": color, "limit": 1, "detail": False}
-    r = await tag_search_client().get(url=COLOR_BUNDLE_SEARCH, params=params)
+    r = await tag_search_client().get(url=COLOR_BUNDLE_SEARCH, params=params, headers=service_auth.auth_header("nlp"))
     r.raise_for_status()
     return r.json()
 

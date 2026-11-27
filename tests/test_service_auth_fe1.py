@@ -1,0 +1,74 @@
+"""FE1 / NLP6 / NLP15: the NLP needs the service token on every route but /health, and refuses
+a request that is too big."""
+
+import importlib
+import sys
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+APP = Path(__file__).resolve().parents[1] / "app"
+SECRET = "invented-secret-0123456789"
+BODY = {"sentence": "Cafes in Bonn", "model": "llmhub", "username": "test", "environment": "test"}
+
+
+@pytest.fixture
+def main(monkeypatch, tmp_path):
+    prompt = tmp_path / "prompt.txt"
+    prompt.write_text("invented prompt")
+    for name, value in {"PROMPT_FILE": str(prompt), "LLMHUB_MODEL": "invented-model",
+                        "LLMHUB_ENDPOINT": "http://127.0.0.1:9/v1", "LLMHUB_KEY": "invented-key",
+                        "MONGO_URI": "mongodb://127.0.0.1:9/?serverSelectionTimeoutMS=100",
+                        "MONGO_DB_NAME": "invented", "MONGO_COLLECTION_NAME": "invented",
+                        "SERVICE_AUTH": "on", "SERVICE_TOKEN_SECRET": SECRET}.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.syspath_prepend(str(APP))
+    for name in ("main", "llmhub_inference", "imr_check", "adopt_generation", "service_auth"):
+        sys.modules.pop(name, None)
+    return importlib.import_module("main")
+
+
+def token(main, **kw):
+    return {"Authorization": "Bearer " + sys.modules["service_auth"].mint(SECRET, **kw)}
+
+
+def test_no_token_is_refused(main):
+    answer = TestClient(main.app).post("/transform-sentence-to-imr", json=BODY)
+    assert answer.status_code == 401 and answer.json()["errorType"] == "unauthenticated"
+
+
+def test_a_wrong_token_is_refused(main):
+    bad = {"Authorization": "Bearer " + sys.modules["service_auth"].mint("another-secret-0123456789")}
+    assert TestClient(main.app).post("/transform-sentence-to-imr", json=BODY, headers=bad).status_code == 401
+
+
+def test_a_valid_token_reaches_the_route(main):
+    answer = TestClient(main.app).post("/transform-sentence-to-imr", json={**BODY, "model": "t5"}, headers=token(main))
+    assert answer.status_code == 400 and answer.json()["errorType"] == "unknownModel"
+
+
+def test_health_needs_no_token(main):
+    assert TestClient(main.app).get("/health").status_code in (200, 503)
+
+
+def test_the_service_does_not_start_without_a_secret(main, monkeypatch):
+    import asyncio
+
+    monkeypatch.setenv("SERVICE_TOKEN_SECRET", "")
+    with pytest.raises(RuntimeError):
+        asyncio.run(main.record_expiry())
+
+
+def test_nlp15_a_too_long_sentence_is_refused_before_the_model(main):
+    answer = TestClient(main.app).post("/transform-sentence-to-imr", headers=token(main),
+                                       json={**BODY, "sentence": "a" * (main.MAX_SENTENCE_CHARS + 1)})
+    assert answer.status_code == 400 and answer.json()["errorType"] == "invalidInput"
+
+
+def test_nlp15_a_long_username_or_environment_is_refused(main):
+    for field in ("username", "environment", "model"):
+        answer = TestClient(main.app).post("/transform-sentence-to-imr", headers=token(main),
+                                           json={**BODY, field: "x" * 129})
+        assert answer.status_code == 400 and answer.json()["errorType"] == "invalidInput", field

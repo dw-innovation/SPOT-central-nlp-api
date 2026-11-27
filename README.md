@@ -40,6 +40,9 @@ their own variables.)
 | `LLMHUB_NO_CACHE` | `1` asks the LLM hub (a LiteLLM proxy) for a fresh answer instead of a cached one; for test runs, off by default. |
 | `PROMPT_FILE` | Optional. Unset, the prompt that ships with the code is used (`data/prompt.txt`, `/app/data/prompt.txt` in the image). Its sha256 is logged at start, shown by `/health` and kept in every log record as `promptSha256`. |
 | `MAX_RETRIES` | Attempts per request, default `10`. |
+| `SERVICE_TOKEN_SECRET` | **Secret**, at least 16 characters, shared by the SPOT services. Every route but `/health` needs `Authorization: Bearer <service token>` signed with it (FE1, NLP6); the service does not start without it. It also sends a token of its own to the tag search. `python app/service_auth.py mint --sub monitor --scope monitor --days 90` makes a read-only token for a monitor. |
+| `SERVICE_AUTH` | `on` (default) or `off` (local development only). |
+| `MAX_SENTENCE_CHARS` | Longest sentence read, default `2000`; a longer one is a 400 `invalidInput`, as is a `model`, `username` or `environment` of more than 128 characters (NLP15). A `model` other than `llmhub` is a 400 `unknownModel`. |
 | `LOG_FILE` | The debug log file (every model answer), default `llmhub_inference.log`; empty switches it off. |
 | `LOG_ROTATION` / `LOG_RETENTION` | The debug log is cut every `1 day` and kept `14 days` (defaults; empty keeps the default). |
 | `NLP_RECORD_TTL_DAYS` | Optional. Request records in MongoDB are deleted that many days after `createdAt` (a TTL index; more than 0). Unset, they are kept, as before; how long is a decision for the team. |
