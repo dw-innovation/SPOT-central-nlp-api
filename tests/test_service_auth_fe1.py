@@ -72,3 +72,14 @@ def test_nlp15_a_long_username_or_environment_is_refused(main):
         answer = TestClient(main.app).post("/transform-sentence-to-imr", headers=token(main),
                                            json={**BODY, field: "x" * 129})
         assert answer.status_code == 400 and answer.json()["errorType"] == "invalidInput", field
+
+
+def test_a_monitor_call_is_recorded_as_monitor_whatever_the_body_says(main):
+    """Session 23b: the analytics leave out username == "monitor", so the NLP sets it from the token."""
+    from types import SimpleNamespace
+    body = main.RequestBody(**BODY)
+    monitor = SimpleNamespace(state=SimpleNamespace(caller="monitor"))
+    frontend = SimpleNamespace(state=SimpleNamespace(caller="frontend"))
+    assert main.username_of(monitor, body) == "monitor"
+    assert main.username_of(frontend, body) == "test"
+    assert main.username_of(None, body) == "test"

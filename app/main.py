@@ -187,6 +187,16 @@ def input_problem(body: "RequestBody") -> Optional[str]:
     return None
 
 
+MONITOR_USER = "monitor"
+
+
+def username_of(request: Optional[Request], body: "RequestBody") -> str:
+    """The name the record carries: the monitor's calls (a token with the subject `monitor`) are always
+    recorded as `monitor`, whatever the body says, so the analytics can leave them out (session 23b)."""
+    caller = getattr(getattr(request, "state", None), "caller", None)
+    return MONITOR_USER if caller == MONITOR_USER else body.username
+
+
 @app.get("/health")
 async def health() -> JSONResponse:
     """
@@ -420,14 +430,14 @@ async def transform_sentence_to_imr(body: RequestBody, request: Request = None):
             "status": "error",
             "errorType": "unknownModel",
             "error": message,
-            "username": body.username,
+            "username": username_of(request, body),
             **record_fields(body.model, request_id),
         }, consent)
         return JSONResponse(status_code=status.HTTP_400_BAD_REQUEST, content={
             "status": "error", "errorType": "unknownModel", "message": message})
     environment = body.environment
     model = body.model
-    username = body.username
+    username = username_of(request, body)
 
     last_error: Exception | None = None
     last_stage = "model"
