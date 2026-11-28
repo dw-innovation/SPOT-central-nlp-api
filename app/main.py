@@ -13,6 +13,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 import disk_limit
+import health as health_checks
 from health import run_health_checks
 from imr_check import SCHEMA as IMR_SCHEMA, imr_problem
 import log_consent
@@ -27,7 +28,10 @@ from yaml_parser import ModelOutputError
 load_dotenv()
 
 app = FastAPI()
-client = MongoClient(os.getenv("MONGO_URI"))
+# A down database is noticed after 5 s, not the driver's 30 s: a background record write holds a
+# thread that long, and /health reads the store's size (as the frontend does, session 23).
+client = MongoClient(os.getenv("MONGO_URI"),
+                     serverSelectionTimeoutMS=int(os.getenv("MONGODB_SERVER_SELECTION_TIMEOUT_MS", "5000")))
 db = client[os.getenv("MONGO_DB_NAME")]
 collection = db[os.getenv("MONGO_COLLECTION_NAME")]
 
@@ -212,7 +216,10 @@ async def health() -> JSONResponse:
     report, healthy = await run_health_checks(client)
     # The disk use of the store that keeps records, read only (for the monitor, session 23b); it
     # never changes the status: a full store prunes itself.
-    report["stores"] = [await asyncio.to_thread(pruner.status)]
+    try:
+        report["stores"] = [await asyncio.wait_for(asyncio.to_thread(pruner.status), timeout=health_checks.TIMEOUT_SECONDS)]
+    except asyncio.TimeoutError:
+        report["stores"] = [{"store": collection.name, "error": "the store's size did not come in time"}]
     # Which prompt this instance answers with (INF6: the server mounted its own over the image's).
     inference = MODEL_INFERENCES["llmhub"]
     report["prompt"] = {"file": str(inference.prompt_file), "sha256": inference.prompt_sha256}

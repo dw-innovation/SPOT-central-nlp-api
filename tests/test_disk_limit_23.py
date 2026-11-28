@@ -383,3 +383,48 @@ def test_on_a_real_mongo_the_oldest_go_first_and_the_ttl_changes_with_collMod(mo
             sys.modules.pop(name, None)
     finally:
         client.drop_database("lodestar_test_23")
+
+
+def test_a_store_that_does_not_answer_holds_up_health_only_briefly(monkeypatch, tmp_path):
+    main = load_main(monkeypatch, tmp_path)
+    monkeypatch.setattr(main.health_checks, "TIMEOUT_SECONDS", 0.2)
+    monkeypatch.setattr(main.pruner, "status", lambda: time.sleep(1.5) or {"store": "x"})
+
+    async def checks(client):
+        return {"status": "ok", "checks": {}}, True
+
+    monkeypatch.setattr(main, "run_health_checks", checks)
+    from fastapi.testclient import TestClient
+
+    body = TestClient(main.app).get("/health").json()
+    # the answer does not wait for it (the test client itself waits for the thread when it closes its loop)
+    assert body["stores"][0]["error"] == "the store's size did not come in time"
+    assert main.client.options.server_selection_timeout == 5.0   # not the driver's 30 s
+    for name in ("main", "llmhub_inference", "imr_check", "adopt_generation"):
+        sys.modules.pop(name, None)
+
+
+def test_two_prunes_never_run_at_once():
+    import threading
+
+    store = FakeCollection(records(20))
+    pruner = disk_limit.StorePruner(store, disk_limit.DiskLimit(size_bytes=10), interval=0)
+    inside, release = threading.Event(), threading.Event()
+    real = disk_limit.prune_collection
+
+    def slow(*args, **kwargs):
+        inside.set()
+        release.wait(5)
+        return real(*args, **kwargs)
+
+    disk_limit.prune_collection = slow
+    try:
+        first = threading.Thread(target=pruner.after_write)
+        first.start()
+        assert inside.wait(5)
+        assert pruner.after_write() == 0          # the second write does not start its own prune
+        release.set()
+        first.join(5)
+    finally:
+        disk_limit.prune_collection = real
+    assert len(store.docs) >= 1

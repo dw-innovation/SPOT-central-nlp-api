@@ -18,6 +18,7 @@ disk cannot be expressed in it.
 import os
 import re
 import shutil
+import threading
 import time
 from dataclasses import dataclass
 from typing import Callable, Optional
@@ -114,19 +115,25 @@ class StorePruner:
         self.collection, self.limit, self.field, self.clock = collection, limit, field, clock
         self.interval = float(os.getenv("LOG_PRUNE_INTERVAL_SECONDS", "30")) if interval is None else interval
         self.last = None
+        self._lock = threading.Lock()   # one prune at a time: a second one on stale counts could take the newest
 
     def due(self) -> bool:
         return self.last is None or self.clock() - self.last >= self.interval
 
     def after_write(self) -> int:
         """Called in a thread after an insert."""
-        if not self.due():
+        if not self._lock.acquire(blocking=False):
             return 0
-        self.last = self.clock()
-        limit_bytes = self.limit.bytes_for(disk_total_of(self.collection))
-        if not limit_bytes:
-            return 0
-        return prune_collection(self.collection, limit_bytes, self.field)
+        try:
+            if not self.due():
+                return 0
+            self.last = self.clock()
+            limit_bytes = self.limit.bytes_for(disk_total_of(self.collection))
+            if not limit_bytes:
+                return 0
+            return prune_collection(self.collection, limit_bytes, self.field)
+        finally:
+            self._lock.release()
 
     def status(self) -> dict:
         """Size, limit and share used (read only), for a health or status page."""
