@@ -563,8 +563,8 @@ def unique_names(nodes):
 
 NOTHING_TO_SEARCH = {
     "type": "nothingToSearch",
-    "message": "This request needs something map data does not hold (such as travel times, opening "
-               "hours, prices or statistics), so there is nothing to search. Try asking for places "
+    "message": "This request needs something map data does not hold (such as travel times, how late "
+               "something is open, prices or statistics), so there is nothing to search. Try asking for places "
                "and how they lie to each other.",
 }
 
