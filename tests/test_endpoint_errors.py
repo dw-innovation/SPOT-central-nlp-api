@@ -151,7 +151,7 @@ def test_a_failure_record_can_be_read_again(service):
     assert record["modelId"] == "invented-model" and record["modelVersion"] == "llmhub"
     assert record["promptSha256"] == hashlib.sha256(b"invented prompt").hexdigest()
     assert isinstance(record["createdAt"], datetime) and record["createdAt"].tzinfo == timezone.utc
-    assert record["attempts"] == 2
+    assert record["attempts"] == 1  # the conversion failed after the model answered: not retried (session 23)
     assert isinstance(record["timestamp"], str)  # the analytics export reads the text
 
 

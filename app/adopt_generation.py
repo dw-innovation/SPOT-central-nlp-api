@@ -84,11 +84,19 @@ class AdoptFuncError(Exception):
         super().__init__(self.message)
 
 
+class TagSearchError(Exception):
+    """The tag search could not answer: an unset SEARCH_ENDPOINT, or an answer that is not JSON.
+    A fault of the tag search (a 503 tagSearchUnavailable), not of the model's output (23)."""
+
+
+# The tag search answers in well under a second; a lookup that takes longer is a fault.
+TAG_SEARCH_TIMEOUT_SECONDS = float(os.getenv("TAG_SEARCH_TIMEOUT_SECONDS", "10"))
+
 _CLIENTS = weakref.WeakKeyDictionary()  # event loop -> its HTTP client for the tag search
 
 
 def new_client() -> httpx.AsyncClient:
-    return httpx.AsyncClient(verify=TAG_SEARCH_VERIFY_TLS)
+    return httpx.AsyncClient(verify=TAG_SEARCH_VERIFY_TLS, timeout=TAG_SEARCH_TIMEOUT_SECONDS)
 
 
 def tag_search_client() -> httpx.AsyncClient:
@@ -108,6 +116,14 @@ async def close_tag_search_client() -> None:
         await client.aclose()
 
 
+def tag_search_json(response):
+    """The tag search's answer as JSON; one that is not JSON is the tag search's fault."""
+    try:
+        return response.json()
+    except ValueError:
+        raise TagSearchError("the tag search's answer is not JSON") from None
+
+
 async def search_osm_tag(entity):
     """
     Query the OSM tag search service for an entity name and return IMR hints.
@@ -118,10 +134,12 @@ async def search_osm_tag(entity):
     Returns:
         dict | list: Parsed JSON response from the search endpoint.
     """
+    if not SEARCH_ENDPOINT:
+        raise TagSearchError("SEARCH_ENDPOINT is not set")
     params = {"word": entity, "limit": 1, "detail": False}
     r = await tag_search_client().get(url=SEARCH_ENDPOINT, params=params, headers=service_auth.auth_header("nlp"))
     r.raise_for_status()
-    return r.json()
+    return tag_search_json(r)
 
 
 async def fetch_color_bundles(color: str):
@@ -134,10 +152,12 @@ async def fetch_color_bundles(color: str):
     Returns:
         dict: Parsed JSON containing `color_values` and related metadata.
     """
+    if not COLOR_BUNDLE_SEARCH:
+        raise TagSearchError("COLOR_BUNDLE_SEARCH is not set")
     params = {"color": color, "limit": 1, "detail": False}
     r = await tag_search_client().get(url=COLOR_BUNDLE_SEARCH, params=params, headers=service_auth.auth_header("nlp"))
     r.raise_for_status()
-    return r.json()
+    return tag_search_json(r)
 
 
 async def gather_in_order(*calls):

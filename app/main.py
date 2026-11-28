@@ -1,16 +1,18 @@
 import asyncio
 import os
 import re
+import time
 from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
 import httpx
-from adopt_generation import AdoptFuncError, close_tag_search_client
+from adopt_generation import AdoptFuncError, TagSearchError, close_tag_search_client
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request, Response, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+import disk_limit
 from health import run_health_checks
 from imr_check import SCHEMA as IMR_SCHEMA, imr_problem
 import log_consent
@@ -19,6 +21,7 @@ from llmhub_inference import LLMHubInference
 from loguru import logger
 from pydantic import BaseModel
 from pymongo import MongoClient
+from pymongo.errors import OperationFailure
 from yaml_parser import ModelOutputError
 
 load_dotenv()
@@ -28,22 +31,39 @@ client = MongoClient(os.getenv("MONGO_URI"))
 db = client[os.getenv("MONGO_DB_NAME")]
 collection = db[os.getenv("MONGO_COLLECTION_NAME")]
 
-# How long request records are kept, in days. Unset (the default) keeps them, as before; set,
-# MongoDB deletes a record that many days after its createdAt (a TTL index). A decision for
-# the team (NLP24): the records hold what users typed.
+# Records are kept with no expiry until the store reaches LOG_DISK_LIMIT; then the oldest are deleted
+# first (disk_limit.py; the user's decision I). NLP_RECORD_TTL_DAYS stays as an optional extra: set,
+# MongoDB also deletes a record that many days after its createdAt (a TTL index). Unset (the
+# default) there is no expiry.
 RECORD_TTL_DAYS = os.getenv("NLP_RECORD_TTL_DAYS", "").strip()
+DISK_LIMIT = disk_limit.limit_from_env()  # junk, zero or negative stops the start (ValueError)
+pruner = disk_limit.StorePruner(collection, DISK_LIMIT)
+
+# How long an answer waits for its record to be written (seconds). The write goes on in the
+# background after that: a database that does not answer (the driver waits 30 s to pick a server)
+# never holds up the answer.
+LOG_WAIT_SECONDS = float(os.getenv("LOG_WAIT_SECONDS", "0.25"))
+_background: set = set()
 
 
 def ensure_record_ttl(target, days: str) -> bool:
-    """Create (or keep) the TTL index on createdAt when days is set; never raises. Zero or fewer
-    days would make MongoDB delete every record about a minute after it is written: refused."""
+    """Create (or change) the TTL index on createdAt when days is set; never raises. A changed
+    number of days is applied with collMod (createIndex alone fails with IndexOptionsConflict and
+    the old expiry silently stayed). Zero or fewer days would make MongoDB delete every record
+    about a minute after it is written: refused."""
     if not days:
         return False
     try:
         seconds = int(float(days) * 86400)
         if seconds <= 0:
             raise ValueError("NLP_RECORD_TTL_DAYS must be more than 0; unset it to keep records")
-        target.create_index("createdAt", expireAfterSeconds=seconds, name="createdAt_ttl")
+        try:
+            target.create_index("createdAt", expireAfterSeconds=seconds, name="createdAt_ttl")
+        except OperationFailure as exc:
+            if exc.code not in (85, 86):  # IndexOptionsConflict, IndexKeySpecsConflict
+                raise
+            target.database.command("collMod", target.name,
+                                    index={"name": "createdAt_ttl", "expireAfterSeconds": seconds})
         return True
     except Exception as exc:  # noqa: BLE001 - logging must not stop the service
         logger.error(f"Could not set the record expiry ({days} days): {exc}")
@@ -64,7 +84,7 @@ async def close_clients() -> None:
     await close_tag_search_client()
 
 # Routes that need no token: the health check (an uptime checker has no credentials; it exposes no data).
-OPEN_PATHS = ("/health",)
+OPEN_PATHS = ("/health", "/live")
 
 
 @app.middleware("http")
@@ -180,6 +200,9 @@ async def health() -> JSONResponse:
     performs no inference, so it is cheap enough to poll continuously.
     """
     report, healthy = await run_health_checks(client)
+    # The disk use of the store that keeps records, read only (for the monitor, session 23b); it
+    # never changes the status: a full store prunes itself.
+    report["stores"] = [await asyncio.to_thread(pruner.status)]
     # Which prompt this instance answers with (INF6: the server mounted its own over the image's).
     inference = MODEL_INFERENCES["llmhub"]
     report["prompt"] = {"file": str(inference.prompt_file), "sha256": inference.prompt_sha256}
@@ -187,6 +210,15 @@ async def health() -> JSONResponse:
         content=report,
         status_code=status.HTTP_200_OK if healthy else status.HTTP_503_SERVICE_UNAVAILABLE,
     )
+
+
+@app.get("/live")
+async def live() -> JSONResponse:
+    """The process answers (always 200 while it runs): no dependency is asked. /health asks the LLM
+    hub, the tag search and MongoDB and is 503 when a critical one fails, which is what a monitor
+    wants to see; a restart check (a container's liveness) should use this, so a hub that is
+    down does not restart a service that restarting cannot help."""
+    return JSONResponse(content={"status": "ok"}, status_code=status.HTTP_200_OK)
 
 
 @app.exception_handler(HTTPException)
@@ -216,20 +248,27 @@ MODEL_INFERENCES = {
     "llmhub": LLMHubInference(),
 }
 
-MAX_RETRIES = int(os.environ.get("MAX_RETRIES", "10"))
+# Fail fast (session 23): the model is asked at most MAX_RETRIES times (3), only while it has not
+# answered, and the whole request stops after REQUEST_BUDGET_SECONDS (45), so the frontend's abort
+# at 50 s and its 60 s limit are never the first to fire. Once the model has answered, a conversion
+# error is final: it was retried 10 times with growing waits (about 8.5 minutes) for an error that
+# a retry cannot change.
+MAX_RETRIES = int(os.environ.get("MAX_RETRIES", "3"))
+REQUEST_BUDGET_SECONDS = float(os.environ.get("REQUEST_BUDGET_SECONDS", "45"))
 
 
 def failure_kind(stage: str, error: Exception) -> tuple:
     """The status and errorType of a request that failed after its retries (NLP23, INF17).
 
     503 modelUnavailable: the LLM hub did not answer (or not with 200); 503 tagSearchUnavailable:
-    the tag search did not; 502 modelOutputInvalid: the model's answer could not be read or does
+    the tag search did not (it failed, answered something that is not JSON, or SEARCH_ENDPOINT is
+    not set); 502 modelOutputInvalid: the model's answer could not be read or does
     not describe a search; 500 conversionFailed: anything else, a bug of this service. All four
     are 5xx, so the frontend records them (it records 5xx only); they all were a 400.
     """
     if stage == "model":
         return status.HTTP_503_SERVICE_UNAVAILABLE, "modelUnavailable"
-    if isinstance(error, httpx.HTTPError):
+    if isinstance(error, (httpx.HTTPError, TagSearchError)):
         return status.HTTP_503_SERVICE_UNAVAILABLE, "tagSearchUnavailable"
     if isinstance(error, (ModelOutputError, AdoptFuncError)):
         return status.HTTP_502_BAD_GATEWAY, "modelOutputInvalid"
@@ -240,9 +279,10 @@ async def log_to_mongodb(document: dict) -> None:
     """
     Persist an inference result (or failure) to MongoDB.
 
-    Runs the blocking pymongo insert in a thread so the async handler
-    is not stalled. Failures are logged but never propagated, so a
-    MongoDB outage cannot break the inference response.
+    Runs the blocking pymongo insert in a thread so the async handler is not stalled. Failures
+    are logged but never propagated, so a MongoDB outage cannot break the inference response.
+    After the insert the store is pruned when it is over its disk limit (at most every
+    LOG_PRUNE_INTERVAL_SECONDS), still in the background.
 
     Args:
         document (dict): The document to insert into the collection.
@@ -251,11 +291,21 @@ async def log_to_mongodb(document: dict) -> None:
         await asyncio.to_thread(collection.insert_one, dict(document))
     except Exception as e:
         logger.error(f"Failed to log inference result to MongoDB: {e}")
+        return
+    try:
+        await asyncio.to_thread(pruner.after_write)
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"Pruning the request records failed: {e}")
 
 
 async def record(document: dict, consent: bool) -> None:
-    """Store a request record with text only for users who agreed (log_consent.py)."""
-    await log_to_mongodb(log_consent.scrub(document, consent))
+    """Store a request record with text only for users who agreed (log_consent.py). The write is
+    a background task; the answer waits for it at most LOG_WAIT_SECONDS (so a normal write is
+    done when the answer goes out, and a database that is down costs a quarter of a second)."""
+    task = asyncio.ensure_future(log_to_mongodb(log_consent.scrub(document, consent)))
+    _background.add(task)
+    task.add_done_callback(_background.discard)
+    await asyncio.wait({task}, timeout=LOG_WAIT_SECONDS)
 
 
 REQUEST_ID = re.compile(r"^[A-Za-z0-9-]{8,64}$")
@@ -328,8 +378,9 @@ async def transform_sentence_to_imr(body: RequestBody, request: Request = None):
     Transforms an input sentence into an intermediate representation (IMR)
     using the specified model ('llmhub').
 
-    Retries up to MAX_ENDPOINT_RETRIES times until a 200 response is received,
-    using exponential backoff between attempts.
+    Asks the model up to MAX_RETRIES times (3) while it has not answered, with exponential backoff,
+    and stops after REQUEST_BUDGET_SECONDS (45) in all. Once the model has answered, a conversion
+    error is answered at once, not retried.
 
     Args:
         body (RequestBody): Request payload containing input sentence,
@@ -381,17 +432,27 @@ async def transform_sentence_to_imr(body: RequestBody, request: Request = None):
     last_error: Exception | None = None
     last_stage = "model"
     last_raw_output = None
+    started = time.monotonic()
+    attempts_made = 0
+
+    def time_left() -> float:
+        return REQUEST_BUDGET_SECONDS - (time.monotonic() - started)
 
     for attempt in range(1, MAX_RETRIES + 1):
+        attempts_made = attempt
         stage = "model"
         raw_output = None
         try:
-            response = await MODEL_INFERENCES[model].generate(sentence, environment)
+            # The whole attempt (the model, then the conversion) runs inside what is left of the
+            # budget; a model that hangs is stopped by the hub timeout and by this.
+            response = await asyncio.wait_for(
+                MODEL_INFERENCES[model].generate(sentence, environment), timeout=max(0.1, time_left()))
 
             if response.status_code == status.HTTP_200_OK:
                 raw_output = MODEL_INFERENCES[model].get_raw_output(response)
                 stage = "convert"
-                adopted_result = await MODEL_INFERENCES[model].adopt(raw_output)
+                adopted_result = await asyncio.wait_for(
+                    MODEL_INFERENCES[model].adopt(raw_output), timeout=max(0.1, time_left()))
 
                 problem = imr_problem(adopted_result["imr"])
                 if problem is not None:
@@ -428,24 +489,38 @@ async def transform_sentence_to_imr(body: RequestBody, request: Request = None):
                 f"Model returned status {response.status_code} on attempt {attempt}."
             )
 
+        except asyncio.TimeoutError:
+            last_error = TimeoutError(f"no answer within the request budget of {REQUEST_BUDGET_SECONDS:g} s")
+            last_stage = stage
+            last_raw_output = raw_output if raw_output is not None else last_raw_output
+            logger.warning(f"Endpoint attempt {attempt}/{MAX_RETRIES} ran out of time.")
+            break
         except Exception as e:
             last_error = e
             last_stage = stage
             last_raw_output = raw_output if raw_output is not None else last_raw_output
-            wait = 2 ** (attempt - 1)  # 1s, 2s, 4s, 8s, 16s
+            if stage == "convert":
+                # The model has answered: its answer is converted the same way every time, so a
+                # retry only costs the user the waiting (it was 10 tries, about 8.5 minutes).
+                logger.warning(
+                    f"Conversion failed, not retried: "
+                    f"{e if log_consent.stores_text(consent) else type(e).__name__}")
+                break
+            wait = 2 ** (attempt - 1)  # 1s, 2s, 4s
             # The error can quote the model's answer: its text only with the agreement.
             logger.warning(
                 f"Endpoint attempt {attempt}/{MAX_RETRIES} failed: "
                 f"{e if log_consent.stores_text(consent) else type(e).__name__}. "
                 f"Retrying in {wait}s..."
             )
-            if attempt < MAX_RETRIES:
-                await asyncio.sleep(wait)
+            if attempt >= MAX_RETRIES or time_left() <= wait:
+                break
+            await asyncio.sleep(wait)
 
     code, error_type = failure_kind(last_stage, last_error)
-    message = f"{error_type}: failed after {MAX_RETRIES} attempts. Last error: {last_error}"
+    message = f"{error_type}: failed after {attempts_made} attempt{'s' if attempts_made != 1 else ''}. Last error: {last_error}"
     logger.error(message if log_consent.stores_text(consent)
-                 else f"{error_type}: failed after {MAX_RETRIES} attempts ({type(last_error).__name__})")
+                 else f"{error_type}: failed after {attempts_made} attempts ({type(last_error).__name__})")
     await record(
         {
             "timestamp": f"{datetime.now():%Y-%m-%d %H:%M:%S%z}",
@@ -457,7 +532,7 @@ async def transform_sentence_to_imr(body: RequestBody, request: Request = None):
             "username": username,
             # the last answer the model gave, so a failure can be read again (NLP11)
             "rawOutput": last_raw_output,
-            "attempts": MAX_RETRIES,
+            "attempts": attempts_made,
             **record_fields(model, request_id),
         },
         consent,

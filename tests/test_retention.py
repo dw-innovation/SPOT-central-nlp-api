@@ -7,9 +7,10 @@ from pathlib import Path
 APP = Path(__file__).resolve().parents[1] / "app"
 
 
-def test_the_debug_log_has_a_retention():
+def test_the_debug_log_has_a_size_limit_and_no_default_age():
+    # session 23 (decision I): no expiry by default, a disk limit instead (tests/test_disk_limit_23.py)
     text = (APP / "llmhub_inference.py").read_text()
-    assert 'or "14 days"' in text and 'rotation="500 MB"' not in text
+    assert "log_retention(" in text and 'or "14 days"' not in text and 'rotation="500 MB"' not in text
 
 
 class FakeCollection:
@@ -58,7 +59,7 @@ def test_empty_log_settings_keep_the_defaults(monkeypatch, tmp_path):
         monkeypatch.setenv(name, value)
     sys.modules.pop("llmhub_inference", None)
     module = importlib.import_module("llmhub_inference")  # loguru raised on '' at import
-    assert (module.LOG_ROTATION, module.LOG_RETENTION) == ("1 day", "14 days")
+    assert (module.LOG_ROTATION, module.LOG_RETENTION) == ("", "")  # empty: the defaults (a size limit, no age)
     from loguru import logger
     logger.remove()
     sys.modules.pop("llmhub_inference", None)

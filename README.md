@@ -44,9 +44,10 @@ their own variables.)
 | `SERVICE_AUTH` | `on` (default) or `off` (local development only). |
 | `MAX_SENTENCE_CHARS` | Longest sentence read, default `2000`; a longer one is a 400 `invalidInput`, as is a `model`, `username` or `environment` of more than 128 characters (NLP15). A `model` other than `llmhub` is a 400 `unknownModel`. |
 | `LOG_FILE` | The debug log file (every model answer), default `llmhub_inference.log`; empty switches it off. |
-| `LOG_ROTATION` / `LOG_RETENTION` | The debug log is cut every `1 day` and kept `14 days` (defaults; empty keeps the default). |
+| `LOG_DISK_LIMIT` | The disk limit of every store that keeps records, here the debug log (all its files together) and the Mongo collection of request records, each by itself: a share of the disk (`5%`, the default) or a size (`5GB`, `500MB`). Records have no expiry; when a store reaches its limit the oldest are deleted first (records by `createdAt`, in batches, those without it first; log files by age) and the newest stay, so a new record is always stored and a write never waits for the cap or fails because of it. The records are measured as MongoDB's data size (`collStats.size`) after writes, at most every `LOG_PRUNE_INTERVAL_SECONDS` (default 30). Zero, negative or junk stops the start. `/health` lists the store's size, limit and share used. The same name is used by the frontend. |
+| `LOG_ROTATION` / `LOG_RETENTION` | The debug log is cut every day and when a file would pass a quarter of the limit (`LOG_ROTATION` overrides). `LOG_RETENTION` is an optional extra, an age such as `14 days`; unset, files are kept until the disk limit (empty is unset). |
 | `NLP_RECORD_TEXT` | What a request record (and the debug log) keeps of what the user typed: `consent` (default) the sentence, the model's answer and the search only when the request carries `X-Spot-Log-Consent: yes` (the frontend sends the user's answer; no header = no), otherwise no text (status, error type, model, user id, request id, attempts, `sentenceChars`); `never`; `always` (everyone: the local stack only). Every record carries `consent`. |
-| `NLP_RECORD_TTL_DAYS` | Optional. Request records in MongoDB are deleted that many days after `createdAt` (a TTL index; more than 0). Unset, they are kept, as before; how long is a decision for the team. |
+| `NLP_RECORD_TTL_DAYS` | Optional extra. Request records in MongoDB are also deleted that many days after `createdAt` (a TTL index; more than 0). Unset (the default) there is no expiry, only the disk limit. A changed value is applied at the next start (`collMod`). `python app/backfill_created_at.py [--apply]` fills `createdAt` from `timestamp` on older records (a dry run without `--apply`). |
 
 ### 🔍 Tag search
 
@@ -89,7 +90,7 @@ the frontend's request log).
 - Enriches YAML with semantic OSM tag bundles via Elasticsearch
 - Stores and retrieves sessions from MongoDB
 - Validates, filters, and forwards queries to downstream APIs
-- Reports dependency health at `/health` for uptime monitoring
+- Reports dependency health at `/health` for uptime monitoring: 200 while the LLM hub and the tag search answer (MongoDB only warns), else 503, plus the record store's disk use; `/live` answers 200 while the process runs and asks nothing (for a restart check; a hub that is down is no reason to restart)
 
 ---
 
@@ -195,6 +196,7 @@ exercises the tag search, which is the call that was failing.
 
 | Variable | Description |
 |----------|-------------|
+| `MAX_RETRIES` / `REQUEST_BUDGET_SECONDS` | Fail fast: the model is asked at most `MAX_RETRIES` times (default 3, waits 1 s and 2 s) and only until it has answered: once it has, a conversion error is answered at once (it was retried 10 times, about 8.5 minutes). The whole request stops after `REQUEST_BUDGET_SECONDS` (default 45), below the frontend's 50 s abort. `LLMHUB_TIMEOUT_SECONDS` (default 40) is one hub call, `TAG_SEARCH_TIMEOUT_SECONDS` (default 10) one tag lookup. A tag search that fails, is slow, is not JSON or has no `SEARCH_ENDPOINT` is a 503 `tagSearchUnavailable`, not a 502. `LOG_WAIT_SECONDS` (default 0.25): the answer waits at most this long for its record, which is written in the background. |
 | `HEALTH_TIMEOUT_SECONDS` | Per-check deadline, default `5`. A health check that can hang is worse than none. |
 
 ---

@@ -57,7 +57,7 @@ def test_the_default_client_verifies_certificates(monkeypatch):
     monkeypatch.setattr(adopt.httpx, "AsyncClient", spy)
     client = adopt.new_client()
     asyncio.run(client.aclose())
-    assert seen == {"verify": True}
+    assert seen == {"verify": True, "timeout": adopt.TAG_SEARCH_TIMEOUT_SECONDS}  # a lookup has a deadline (23)
 
 
 class SlowSearch:
