@@ -40,6 +40,22 @@ collection = db[os.getenv("MONGO_COLLECTION_NAME")]
 # MongoDB also deletes a record that many days after its createdAt (a TTL index). Unset (the
 # default) there is no expiry.
 RECORD_TTL_DAYS = os.getenv("NLP_RECORD_TTL_DAYS", "").strip()
+
+
+def check_record_ttl(days: str) -> None:
+    """A junk, zero or negative NLP_RECORD_TTL_DAYS stops the start (as LOG_DISK_LIMIT does)
+    instead of being logged and then ignored."""
+    if not days:
+        return
+    try:
+        seconds = int(float(days) * 86400)
+    except (ValueError, OverflowError):
+        raise ValueError(f"NLP_RECORD_TTL_DAYS={days!r} is not a number of days; unset it to keep records") from None
+    if seconds <= 0:
+        raise ValueError(f"NLP_RECORD_TTL_DAYS={days!r} must be more than 0; unset it to keep records")
+
+
+check_record_ttl(RECORD_TTL_DAYS)
 DISK_LIMIT = disk_limit.limit_from_env()  # junk, zero or negative stops the start (ValueError)
 pruner = disk_limit.StorePruner(collection, DISK_LIMIT)
 
@@ -74,6 +90,29 @@ def ensure_record_ttl(target, days: str) -> bool:
         return False
 
 
+def ensure_created_at_index(target, days: str) -> str:
+    """The index on `createdAt` the pruning sorts by (M7 review: without it every batch of the
+    prune read the whole largest store), and no expiry left behind when the setting is unset.
+
+    TTL set: the TTL index is itself an index on createdAt, so the sort uses it; nothing to add.
+    TTL unset: a TTL index that an earlier start made would go on deleting records against the
+    README ("unset = no expiry"), so it is dropped (with a log line) and a plain index takes its
+    place. Never raises; returns "ttl", "plain" or "failed" (for the tests and the log)."""
+    if days:
+        return "ttl"
+    try:
+        for index in target.list_indexes():
+            if "expireAfterSeconds" in index and list(index.get("key", {})) == ["createdAt"]:
+                target.drop_index(index["name"])
+                logger.warning(f"NLP_RECORD_TTL_DAYS is unset: dropped the expiry index {index['name']} "
+                               f"({index['expireAfterSeconds']} s); records are no longer deleted by age")
+        target.create_index("createdAt", name="createdAt_1")
+        return "plain"
+    except Exception as exc:  # noqa: BLE001 - logging must not stop the service
+        logger.error(f"Could not make the createdAt index: {exc}")
+        return "failed"
+
+
 @app.on_event("startup")
 async def record_expiry() -> None:
     problem = service_auth.startup_problem()
@@ -81,6 +120,10 @@ async def record_expiry() -> None:
         raise RuntimeError(problem)
     if RECORD_TTL_DAYS:
         await asyncio.to_thread(ensure_record_ttl, collection, RECORD_TTL_DAYS)
+    # in the background: building an index on a large store must not hold up the start
+    task = asyncio.ensure_future(asyncio.to_thread(ensure_created_at_index, collection, RECORD_TTL_DAYS))
+    _background.add(task)
+    task.add_done_callback(_background.discard)
 
 
 @app.on_event("shutdown")
@@ -102,6 +145,7 @@ async def require_service_token(request: Request, call_next):
             return JSONResponse(status_code=status.HTTP_401_UNAUTHORIZED, content={
                 "status": "error", "errorType": "unauthenticated", "message": f"unauthenticated: {exc}"})
         request.state.caller = claims["sub"]
+        request.state.scope = claims.get("scope")
     return await call_next(request)
 
 
@@ -195,10 +239,13 @@ MONITOR_USER = "monitor"
 
 
 def username_of(request: Optional[Request], body: "RequestBody") -> str:
-    """The name the record carries: the monitor's calls (a token with the subject `monitor`) are always
-    recorded as `monitor`, whatever the body says, so the analytics can leave them out (session 23b)."""
-    caller = getattr(getattr(request, "state", None), "caller", None)
-    return MONITOR_USER if caller == MONITOR_USER else body.username
+    """The name the record carries: the monitor's calls (a token with the scope `monitor`, or the
+    subject `monitor`) are always recorded as `monitor`, whatever the body says, so the analytics can
+    leave them out (session 23b; by the scope too since 27a: a monitor token minted with another
+    subject is still the monitor's)."""
+    state = getattr(request, "state", None)
+    monitor = getattr(state, "caller", None) == MONITOR_USER or getattr(state, "scope", None) == MONITOR_USER
+    return MONITOR_USER if monitor else body.username
 
 
 @app.get("/health")
@@ -270,8 +317,29 @@ MODEL_INFERENCES = {
 # at 50 s and its 60 s limit are never the first to fire. Once the model has answered, a conversion
 # error is final: it was retried 10 times with growing waits (about 8.5 minutes) for an error that
 # a retry cannot change.
-MAX_RETRIES = int(os.environ.get("MAX_RETRIES", "3"))
-REQUEST_BUDGET_SECONDS = float(os.environ.get("REQUEST_BUDGET_SECONDS", "45"))
+def positive_setting(name: str, default: str, kind=float, minimum: float = 0):
+    """A number setting above `minimum` (a whole number when kind is int); junk or too small stops
+    the start with a clear message (27a: MAX_RETRIES=0 gave "failed after 0 attempts" on every
+    request, and junk ended as a bare ValueError)."""
+    raw = os.environ.get(name, "").strip() or default
+    try:
+        value = kind(raw)
+    except (ValueError, OverflowError):
+        raise ValueError(f"{name}={raw!r} is not a {'whole ' if kind is int else ''}number") from None
+    if not value > minimum or value != value or value == float("inf"):
+        raise ValueError(f"{name}={raw!r} must be above {minimum:g}" + (" (1 is one attempt)" if name == "MAX_RETRIES" else ""))
+    return value
+
+
+MAX_RETRIES = positive_setting("MAX_RETRIES", "3", int, 0)
+REQUEST_BUDGET_SECONDS = positive_setting("REQUEST_BUDGET_SECONDS", "45", float, 0)
+
+
+def hub_refused(error: Exception) -> bool:
+    """True when the hub answered with a 4xx that asking again cannot change (a rejected request, a
+    wrong key, an unknown model): not retried. 408 and 429 (too many requests) may pass."""
+    code = getattr(error, "status_code", None) or getattr(getattr(error, "response", None), "status_code", None)
+    return isinstance(code, int) and 400 <= code < 500 and code not in (408, 429)
 
 
 def failure_kind(stage: str, error: Exception) -> tuple:
@@ -285,6 +353,9 @@ def failure_kind(stage: str, error: Exception) -> tuple:
     """
     if stage == "model":
         return status.HTTP_503_SERVICE_UNAVAILABLE, "modelUnavailable"
+    if isinstance(error, TimeoutError):
+        # the budget ran out while the answer was being converted (tag search, distances): not a bug
+        return status.HTTP_504_GATEWAY_TIMEOUT, "conversionTimeout"
     if isinstance(error, (httpx.HTTPError, TagSearchError)):
         return status.HTTP_503_SERVICE_UNAVAILABLE, "tagSearchUnavailable"
     if isinstance(error, (ModelOutputError, AdoptFuncError)):
@@ -530,6 +601,9 @@ async def transform_sentence_to_imr(body: RequestBody, request: Request = None):
                 f"{e if log_consent.stores_text(consent) else type(e).__name__}. "
                 f"Retrying in {wait}s..."
             )
+            if hub_refused(e):
+                logger.warning("The hub refused the request (4xx): not retried.")
+                break
             if attempt >= MAX_RETRIES or time_left() <= wait:
                 break
             await asyncio.sleep(wait)

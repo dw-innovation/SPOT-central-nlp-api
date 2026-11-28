@@ -83,3 +83,18 @@ def test_a_monitor_call_is_recorded_as_monitor_whatever_the_body_says(main):
     assert main.username_of(monitor, body) == "monitor"
     assert main.username_of(frontend, body) == "test"
     assert main.username_of(None, body) == "test"
+
+
+def test_a_token_with_the_monitor_scope_is_the_monitors_whatever_its_subject(main):
+    """Session 27a (M7 review): the label followed the token's subject only, so a monitor token minted
+    with another subject was recorded under the name in the body."""
+    from types import SimpleNamespace
+    body = main.RequestBody(**BODY)
+    assert main.username_of(SimpleNamespace(state=SimpleNamespace(caller="canary", scope="monitor")), body) == "monitor"
+    assert main.username_of(SimpleNamespace(state=SimpleNamespace(caller="frontend", scope="service")), body) == "test"
+    seen = []
+    original = main.username_of
+    main.username_of = lambda request, b: seen.append(original(request, b)) or seen[-1]
+    TestClient(main.app).post("/transform-sentence-to-imr", json={**BODY, "model": "llmhub"},
+                              headers=token(main, sub="canary", scope="monitor"))
+    assert seen == ["monitor"]   # through the middleware, from a real token

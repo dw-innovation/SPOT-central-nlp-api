@@ -1,5 +1,6 @@
 import hashlib
 import os
+import re
 import shutil
 import time
 from dataclasses import dataclass
@@ -16,11 +17,12 @@ from pydantic import ValidationError
 from yaml_parser import validate_and_fix_yaml
 
 # The debug log holds every model answer. It is cut every day (and when a file would take more
-# than a quarter of the limit) and kept without expiry until the log files together reach
+# than an eighth of the limit) and kept without expiry until the log files together reach
 # LOG_DISK_LIMIT (the user's decision I; default 5% of the disk); then the oldest files go first.
 # LOG_RETENTION (an age such as "14 days") is an optional extra, unset by default (NLP24 kept
 # files 14 days). LOG_FILE empty switches the file off; LOG_ROTATION or LOG_RETENTION empty
 # means the default (loguru cannot read an empty value, and the service would not start).
+# LOG_ROTATION is a size ("500 MB") or an age ("1 day"), added to the size rule, never instead of it.
 LOG_FILE = os.getenv("LOG_FILE", f"{__name__}.log")
 LOG_ROTATION = os.getenv("LOG_ROTATION", "").strip()
 LOG_RETENTION = os.getenv("LOG_RETENTION", "").strip()
@@ -64,24 +66,60 @@ def log_retention(limit_bytes: int, max_age_days: float = 0):
     return retention
 
 
-def log_rotation(per_file_bytes: int):
-    """A loguru rotation: a new file each day, and when a file would pass `per_file_bytes`."""
-    last = {"day": None}
+_SIZE_RULE = re.compile(r"^(\d+(?:\.\d+)?)\s*(B|KB|MB|GB)$", re.IGNORECASE)
+_AGE_RULE = re.compile(r"^(\d+(?:\.\d+)?)\s*(hour|hours|day|days|week|weeks)$", re.IGNORECASE)
+_SIZE_UNITS = {"B": 1, "KB": 10**3, "MB": 10**6, "GB": 10**9}
+_AGE_SECONDS = {"hour": 3600, "day": 86400, "week": 7 * 86400}
+
+
+def parse_rotation(text: str) -> tuple:
+    """LOG_ROTATION as (bytes per file or None, seconds per file or None): "500 MB" is a size, "1 day",
+    "12 hours" or "1 week" an age. Both are added to the size rule of the disk limit, never instead
+    of it (the setting used to switch the size rule off). Anything else stops the start."""
+    text = (text or "").strip()
+    if not text:
+        return None, None
+    size, age = _SIZE_RULE.match(text), _AGE_RULE.match(text)
+    if size and float(size.group(1)) > 0:
+        return int(float(size.group(1)) * _SIZE_UNITS[size.group(2).upper()]), None
+    if age and float(age.group(1)) > 0:
+        return None, float(age.group(1)) * _AGE_SECONDS[age.group(2).lower().rstrip("s")]
+    raise ValueError(f"LOG_ROTATION={text!r} is not a size like '500 MB' or an age like '1 day' (above 0)")
+
+
+def log_rotation(per_file_bytes: int, per_file_seconds: float = 86400):
+    """A loguru rotation: a new file after `per_file_seconds` (a day by default) and when a file
+    would pass `per_file_bytes`."""
+    opened = {"at": None}
 
     def rotate(message, file) -> bool:
-        day = message.record["time"].date()
-        changed = last["day"] is not None and day != last["day"]
-        last["day"] = day
+        now = message.record["time"].timestamp()
+        if opened["at"] is None:
+            opened["at"] = now
         file.seek(0, 2)
-        return changed or file.tell() + len(message) > per_file_bytes
+        if now - opened["at"] >= per_file_seconds or file.tell() + len(message) > per_file_bytes:
+            opened["at"] = now
+            return True
+        return False
 
     return rotate
 
 
+def log_plan(limit_bytes: int, rotation_text: str = "") -> tuple:
+    """(rotation, retention budget): a file takes at most an eighth of the limit and the retention
+    keeps the older files within the rest, so the files together never pass the limit (a quarter
+    for the active file on top of a full limit was up to 1.25 times)."""
+    size, age = parse_rotation(rotation_text)
+    per_file = max(1, min(size or limit_bytes, limit_bytes // 8))
+    return log_rotation(per_file, age or 86400), max(1, limit_bytes - per_file)
+
+
 if LOG_FILE:
     _limit = log_limit_bytes()
-    logger.add(LOG_FILE, rotation=LOG_ROTATION or log_rotation(max(1, _limit // 4)),
-               retention=log_retention(_limit, retention_days(LOG_RETENTION)))
+    _rotation, _budget = log_plan(_limit, LOG_ROTATION)
+    logger.add(LOG_FILE, rotation=_rotation, retention=log_retention(_budget, retention_days(LOG_RETENTION)))
+else:
+    parse_rotation(LOG_ROTATION)   # a junk setting stops the start whether or not the file is on
 
 load_dotenv()
 
