@@ -12,8 +12,10 @@ from dotenv import load_dotenv
 
 try:
     from distances import clean_distance
+    from opening_hours import opening_value
 except ImportError:  # imported as app.adopt_generation (the tests)
     from app.distances import clean_distance
+    from app.opening_hours import opening_value
 
 load_dotenv()
 PROJECT_PATH = os.getcwd()
@@ -398,6 +400,14 @@ async def build_filters(node, warnings=None):
                     # ("wi-fi zone" = internet_access=wlan) stays as it is (NLP4).
                     if is_placeholder(ent_property_imr):
                         ent_property_imr = filled(ent_property_imr, new_ent_operator, new_ent_value)
+                        if ent_property_imr.get("key") == "opening_hours":
+                            # a need the query API reads, or the tag's 24/7; else it cannot be searched (CAP-c4)
+                            readable = opening_value(new_ent_value)
+                            if readable is None:
+                                if warnings is not None:
+                                    warnings.append(property_dropped_warning(node_name, ent_property))
+                                continue
+                            ent_property_imr = {**ent_property_imr, "operator": "=", "value": readable}
                 elif any(is_placeholder(_ent_prop) for _ent_prop in ent_property_imr):
                     new_ent_property_imr = []
 

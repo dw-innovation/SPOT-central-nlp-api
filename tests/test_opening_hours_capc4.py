@@ -40,3 +40,28 @@ def test_the_prompt_teaches_the_need_and_no_longer_refuses_open_right_now():
     prompt = (Path(adopt.__file__).resolve().parent.parent / "data" / "prompt.txt").read_text()
     assert '"opening hours" with operator "="' in prompt
     assert "open right now" not in prompt
+
+
+@pytest.mark.parametrize("value, expected", [
+    ("open now", "open now"), ("Open Sunday 2 pm", "open sunday 14:00"), ("open at 10 pm", "open 22:00"),
+    ("open 24/7", "24/7"), ("24 hours", "24/7"), ("open friday", "open friday"),
+    ("open late", None), ("open until midnight", None), ("open tomorrow", None), ("open now monday", None),
+    ("open 25:00", None), ("yes", None),
+])
+def test_the_value_is_read_the_way_the_query_api_reads_it(value, expected):
+    from app.opening_hours import opening_value
+    assert opening_value(value) == expected
+
+
+def test_a_need_that_cannot_be_searched_is_left_out_and_the_user_is_told():
+    warnings = []
+    node = {"id": 0, "name": "pharmacy", "type": "nwr",
+            "properties": [{"name": "opening hours", "operator": "=", "value": "open late"}]}
+    filters = asyncio.run(adopt.build_filters(node, warnings))
+    assert [w["type"] for w in warnings] == ["propertyDropped"]
+    assert "opening_hours" not in str(filters)
+
+
+def test_around_the_clock_becomes_the_tags_own_value():
+    leaf = built([{"name": "opening hours", "operator": "=", "value": "open 24/7"}])
+    assert leaf == {"key": "opening_hours", "operator": "=", "value": "24/7"}
