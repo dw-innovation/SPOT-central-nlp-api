@@ -72,7 +72,7 @@ Distance approximations (use these when no exact number is stated):
 - 1500 m: "east of", "west of", "north of", "south of", "north-east of", "north-west of", "south-east of", "south-west of"
 Use the exact number and unit if one is stated (e.g. "200m" = "200 m", "5 miles" = "5 mi").
 
-For "intersects" relations (two things that meet or cross: "streets that cross a river", "the corner of Hauptstrasse and Bahnhofstrasse" as two street entities, "bridges over a railway"): no "value" and no direction. A pedestrian crossing or a junction as an object is just an entity.
+For "intersects" relations (two things that meet or cross: "a road that crosses a canal", "where two named streets meet" as two street entities, "a footbridge over a motorway"): no "value" and no direction. A pedestrian crossing or a junction as an object is just an entity.
 
 For "contains" relations: "source" is ALWAYS the LARGER/OUTER entity (the container), "target" is ALWAYS the SMALLER/INNER entity (the contained). Do not include a "value" field.
   Think about physical size: a stadium contains a kiosk (source=stadium, target=kiosk). A university contains a library (source=university, target=library). A ferry terminal contains a ticket office (source=terminal, target=ticket office). A shopping centre contains a pharmacy (source=shopping centre, target=pharmacy). NEVER reverse this — the bigger thing is always the source.

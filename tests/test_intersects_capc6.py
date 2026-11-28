@@ -44,4 +44,4 @@ def test_an_intersects_relation_passes_through_and_the_final_check_reads_it():
 
 def test_the_prompt_teaches_it():
     prompt = (ROOT / "data" / "prompt.txt").read_text(encoding="utf-8")
-    assert '"intersects"' in prompt and "the corner of" in prompt
+    assert '"intersects"' in prompt and "where two named streets meet" in prompt
