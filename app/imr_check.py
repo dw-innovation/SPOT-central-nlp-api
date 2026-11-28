@@ -1,7 +1,7 @@
 """The final IMR is checked against the IMR contract before it is sent on (NLP20).
 
-`schemas/imr.v1.json` is a byte-identical copy of the query API's
-`app/schemas/imr.v1.json`, which owns it (tests/test_imr_check.py fails when the two drift).
+`schemas/imr.v2.json` is a byte-identical copy of the query API's
+`app/schemas/imr.v2.json`, which owns it (tests/test_imr_check.py fails when the two drift).
 The NLP's answer is a draft in that schema's terms: the frontend resolves the area later, so
 the check uses `definitions.Draft`, the form /validate-spot-query accepts. An answer with no
 nodes (nothing to search) is a valid draft.
@@ -13,7 +13,7 @@ from pathlib import Path
 from jsonschema import Draft7Validator
 from jsonschema.exceptions import best_match
 
-SCHEMA_FILE = Path(__file__).resolve().parent / "schemas" / "imr.v1.json"
+SCHEMA_FILE = Path(__file__).resolve().parent / "schemas" / "imr.v2.json"
 
 with open(SCHEMA_FILE, "r", encoding="utf-8") as file:
     SCHEMA = json.load(file)

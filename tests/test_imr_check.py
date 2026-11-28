@@ -1,4 +1,4 @@
-"""NLP20: the final IMR is checked against the IMR schema imr.v1 before it is sent on."""
+"""NLP20: the final IMR is checked against the IMR schema imr.v2 before it is sent on."""
 
 import importlib
 import os
@@ -9,7 +9,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "app"
-COPY = APP / "schemas" / "imr.v1.json"
+COPY = APP / "schemas" / "imr.v2.json"
 
 CAFE = {"id": 0, "type": "nwr", "name": "cafe", "display_name": "cafes",
         "filters": [{"or": [{"key": "amenity", "operator": "=", "value": "cafe"}]}]}
@@ -31,7 +31,7 @@ def check(monkeypatch):
 def test_the_copy_is_the_query_apis_schema():
     """Drift check: the copy must equal the query API's file, which owns the schema."""
     source = os.getenv("IMR_SCHEMA_SOURCE")
-    source = Path(source) if source else ROOT.parent / "kid2-spot-osm-query-api" / "app" / "schemas" / "imr.v1.json"
+    source = Path(source) if source else ROOT.parent / "kid2-spot-osm-query-api" / "app" / "schemas" / "imr.v2.json"
     if not source.exists():
         pytest.skip(f"the query API's schema is not checked out at {source} (set IMR_SCHEMA_SOURCE)")
     assert COPY.read_bytes() == source.read_bytes(), f"{COPY} differs from {source}: copy the query API's file"
@@ -132,7 +132,7 @@ def test_an_invalid_imr_is_a_422_without_retries(endpoint):
     assert answer.status_code == 422
     body = answer.json()
     assert body["errorType"] == "imrInvalid"
-    assert "urn:spot:imr:v1" in body["message"] and "edges/0" in body["message"]
+    assert "urn:spot:imr:v2" in body["message"] and "edges/0" in body["message"]
     assert body["imr"] == NO_EDGE_VALUE and body["rawOutput"] == "invented model output"
     assert model.calls == 1
     assert logged[-1]["status"] == "error" and logged[-1]["error"] == body["message"]
