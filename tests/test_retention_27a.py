@@ -123,6 +123,16 @@ def test_on_a_real_mongo_the_prune_reads_the_index_and_unsetting_the_ttl_leaves_
         assert "createdAt_1" in indexes
         assert "IXSCAN" in plan() and "COLLSCAN" not in plan()
 
+        # set again (M8 review): the plain index makes way and the expiry is back
+        assert main.ensure_record_ttl(collection, "7") is True
+        indexes = {i["name"]: i for i in collection.list_indexes()}
+        assert indexes["createdAt_ttl"]["expireAfterSeconds"] == 7 * 86400
+        assert "createdAt_1" not in indexes
+        assert main.ensure_record_ttl(collection, "9") is True  # a changed number of days, by collMod
+        assert {i["name"]: i for i in collection.list_indexes()}["createdAt_ttl"]["expireAfterSeconds"] == 9 * 86400
+        assert main.ensure_created_at_index(collection, "") == "plain"  # and unset once more
+        assert not any("expireAfterSeconds" in i for i in collection.list_indexes())
+
         # the prune keeps its order on the index: the record without createdAt first, the newest stays
         size = db.command("collStats", "records")["size"]
         assert disk_limit.prune_collection(collection, size // 2) > 0

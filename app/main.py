@@ -82,8 +82,20 @@ def ensure_record_ttl(target, days: str) -> bool:
         except OperationFailure as exc:
             if exc.code not in (85, 86):  # IndexOptionsConflict, IndexKeySpecsConflict
                 raise
-            target.database.command("collMod", target.name,
-                                    index={"name": "createdAt_ttl", "expireAfterSeconds": seconds})
+            # An index on createdAt is there already: the TTL index of an earlier start (change
+            # its days by its own name), or the plain createdAt_1 that an unset setting left (M8
+            # review: set, unset, set again kept the plain one and nothing expired). MongoDB keeps
+            # one index per key, so the plain one makes way for the TTL index.
+            existing = [i for i in target.list_indexes() if list(i.get("key", {})) == ["createdAt"]]
+            ttl = next((i for i in existing if "expireAfterSeconds" in i), None)
+            if ttl is not None:
+                target.database.command("collMod", target.name,
+                                        index={"name": ttl["name"], "expireAfterSeconds": seconds})
+            else:
+                for index in existing:
+                    target.drop_index(index["name"])
+                target.create_index("createdAt", expireAfterSeconds=seconds, name="createdAt_ttl")
+                logger.info("NLP_RECORD_TTL_DAYS is set: the plain createdAt index became the expiry index")
         return True
     except Exception as exc:  # noqa: BLE001 - logging must not stop the service
         logger.error(f"Could not set the record expiry ({days} days): {exc}")

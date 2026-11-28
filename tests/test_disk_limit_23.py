@@ -295,6 +295,10 @@ def test_a_changed_ttl_is_applied_with_collMod(monkeypatch, tmp_path):
         def create_index(self, key, **options):
             raise OperationFailure("IndexOptionsConflict", 85)
 
+        def list_indexes(self):  # the TTL index of an earlier start, with other days
+            return iter([{"name": "_id_", "key": {"_id": 1}},
+                         {"name": "createdAt_ttl", "key": {"createdAt": 1}, "expireAfterSeconds": 86400}])
+
         def command(self, *args, **kw):
             self.commands.append((args, kw))
 
