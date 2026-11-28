@@ -38,7 +38,7 @@ FROM_THE_GOLD = [
 
 # Four-word runs the prompt may share with gold sentences: SPOT's own vocabulary (property keys,
 # spatial terms), not examples.
-GENERIC = {"lanes in each direction", "in close distance to"}
+GENERIC = {"lanes in each direction", "in close distance to", "in the vicinity of"}   # a spatial term
 
 # Sentences of the end-to-end gold (kid2-spot-benchmark e2e/gold/cases.jsonl) the prompt once held.
 FROM_THE_E2E_GOLD = ["аптеки", "кафулиња", "Тинекс", "hotels within a 10 minute walk"]
@@ -73,7 +73,8 @@ def test_no_four_words_from_a_gold_sentence():
 
 
 # Plain wording the prompt may share with the end-to-end cases (short sentences in plain words).
-E2E_GENERIC = {"close to each other", "next to each other", "at most 5 m", "minute walk of the"}
+E2E_GENERIC = {"close to each other", "next to each other", "at most 5 m", "minute walk of the",
+               "in the vicinity of"}
 
 
 def test_no_four_words_from_an_end_to_end_case():
